@@ -3,6 +3,11 @@ FusionAuth JWT Changes
 Changes in 7.0.0
  * Move to Java 25 LTS as the minimum requirement.
  * OpenID Connect `at_hash` / `c_hash` for Ed448 no longer requires a third-party provider for SHAKE256; the default JCA provides it on Java 25+.
+ * Add support for ML-DSA (FIPS 204) using the `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` algorithms as defined by RFC 9964.
+   * New `MLDSASigner` and `MLDSAVerifier` in the `io.fusionauth.jwt.mldsa` package.
+   * PEM decoding supports the RFC 9881 `seed`, `expandedKey` and `both` private key formats.
+   * JSON Web Keys support the `AKP` key type with the `pub` and `priv` parameters, including the JWK thumbprint.
+   * Add `JWTUtils.generate_ML_DSA_44_KeyPair()`, `generate_ML_DSA_65_KeyPair()` and `generate_ML_DSA_87_KeyPair()`.
 
 Changes in 6.1.0
  * Add parsePrivate() to JSONWebKey and JSONWebKeyParser

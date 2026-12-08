@@ -211,8 +211,36 @@ public class JWTUtils {
   }
 
   /**
+   * Generate a new public / private key pair using ML-DSA-44 (FIPS 204).
+   *
+   * @return a public and private key PEM in their respective X.509 and PKCS#8 key formats.
+   */
+  public static KeyPair generate_ML_DSA_44_KeyPair() {
+    return generateKeyPair("ML-DSA-44", null);
+  }
+
+  /**
+   * Generate a new public / private key pair using ML-DSA-65 (FIPS 204).
+   *
+   * @return a public and private key PEM in their respective X.509 and PKCS#8 key formats.
+   */
+  public static KeyPair generate_ML_DSA_65_KeyPair() {
+    return generateKeyPair("ML-DSA-65", null);
+  }
+
+  /**
+   * Generate a new public / private key pair using ML-DSA-87 (FIPS 204).
+   *
+   * @return a public and private key PEM in their respective X.509 and PKCS#8 key formats.
+   */
+  public static KeyPair generate_ML_DSA_87_KeyPair() {
+    return generateKeyPair("ML-DSA-87", null);
+  }
+
+  /**
    * Generate the JWK Thumbprint as per RFC 7638.
    * EdDSA thumbprint per RFC 8037
+   * ML-DSA (AKP) thumbprint per RFC 9964
    *
    * @param algorithm the algorithm used to calculate the hash of the thumbprint, generally SHA-1 or SHA-256.
    * @param key       the {@link JSONWebKey} to determine the thumbprint for
@@ -238,6 +266,11 @@ public class JWTUtils {
         thumbPrint.put("crv", key.crv);
         thumbPrint.put("kty", key.kty);
         thumbPrint.put("x", key.x);
+        break;
+      case AKP:
+        thumbPrint.put("alg", key.alg);
+        thumbPrint.put("kty", key.kty);
+        thumbPrint.put("pub", key.pub);
         break;
       default:
         throw new IllegalArgumentException("Unsupported key type [" + key.kty + "]");

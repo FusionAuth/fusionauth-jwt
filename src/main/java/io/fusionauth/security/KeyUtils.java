@@ -17,15 +17,19 @@
 package io.fusionauth.security;
 
 import io.fusionauth.der.DerInputStream;
+import io.fusionauth.der.DerOutputStream;
 import io.fusionauth.der.DerValue;
 import io.fusionauth.der.ObjectIdentifier;
+import io.fusionauth.der.Tag;
 
 import java.io.IOException;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.Key;
+import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.interfaces.ECKey;
 import java.security.interfaces.ECPrivateKey;
@@ -34,14 +38,20 @@ import java.security.interfaces.EdECKey;
 import java.security.interfaces.EdECPrivateKey;
 import java.security.interfaces.EdECPublicKey;
 import java.security.interfaces.RSAKey;
+import java.security.spec.InvalidKeySpecException;
 import java.security.spec.NamedParameterSpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
+import java.util.Locale;
 
 import static io.fusionauth.der.ObjectIdentifier.ECDSA_P256;
 import static io.fusionauth.der.ObjectIdentifier.ECDSA_P384;
 import static io.fusionauth.der.ObjectIdentifier.ECDSA_P521;
 import static io.fusionauth.der.ObjectIdentifier.EdDSA_25519;
 import static io.fusionauth.der.ObjectIdentifier.EdDSA_448;
+import static io.fusionauth.der.ObjectIdentifier.ML_DSA_44;
+import static io.fusionauth.der.ObjectIdentifier.ML_DSA_65;
+import static io.fusionauth.der.ObjectIdentifier.ML_DSA_87;
 
 /**
  * @author Daniel DeGroff
@@ -126,6 +136,166 @@ public class KeyUtils {
     });
     byte[] spki = keyPairGenerator.generateKeyPair().getPublic().getEncoded();
     return Arrays.copyOfRange(spki, spki.length - privateKey.length, spki.length);
+  }
+
+  /**
+   * Build an ML-DSA public key from the raw public key as defined by FIPS 204.
+   *
+   * @param publicKey    the raw public key bytes
+   * @param parameterSet the ML-DSA parameter set, one of ML-DSA-44, ML-DSA-65 or ML-DSA-87
+   * @return the public key
+   */
+  public static PublicKey buildMLDSAPublicKey(byte[] publicKey, String parameterSet) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException {
+    int expectedLength = getMLDSAPublicKeyLength(parameterSet);
+    if (publicKey == null || publicKey.length != expectedLength) {
+      throw new IllegalArgumentException("The provided ML-DSA public key length is unexpected. Expected [" + expectedLength + "] but found [" + (publicKey == null ? null : publicKey.length) + "]");
+    }
+
+    // The OID is 2.16.840.1.101.3.4.3.{17|18|19}
+    byte[] oid = new byte[]{(byte) 0x60, (byte) 0x86, (byte) 0x48, (byte) 0x01, (byte) 0x65, (byte) 0x03, (byte) 0x04, (byte) 0x03,
+        switch (parameterSet) {
+          case "ML-DSA-44" -> (byte) 0x11;
+          case "ML-DSA-65" -> (byte) 0x12;
+          default -> (byte) 0x13;
+        }};
+
+    // The BIT STRING value is prefixed by a single byte indicating the number of unused bits.
+    byte[] bitString = new byte[publicKey.length + 1];
+    System.arraycopy(publicKey, 0, bitString, 1, publicKey.length);
+
+    // SubjectPublicKeyInfo ::= SEQUENCE {
+    //   algorithm         AlgorithmIdentifier,
+    //   subjectPublicKey  BIT STRING
+    // }
+    //
+    // AlgorithmIdentifier ::= SEQUENCE {
+    //   algorithm       OBJECT IDENTIFIER   - parameters are absent for ML-DSA
+    // }
+    byte[] encoded = new DerOutputStream()
+        .writeValue(new DerValue(Tag.Sequence, new DerOutputStream()
+            .writeValue(new DerValue(Tag.Sequence, new DerOutputStream()
+                .writeValue(new DerValue(Tag.ObjectIdentifier, oid))))
+            .writeValue(new DerValue(Tag.BitString, bitString))))
+        .toByteArray();
+
+    return KeyFactory.getInstance("ML-DSA").generatePublic(new X509EncodedKeySpec(encoded));
+  }
+
+  /**
+   * Derive an ML-DSA key pair from the 32 byte seed (ξ) as described by FIPS 204 Algorithm 6 ML-DSA.KeyGen_internal.
+   * <p>
+   * RFC 9881 recommends storing ML-DSA private keys as the seed, and RFC 9964 requires the JWK <code>priv</code> value to be
+   * the seed. The JCA does not provide a way to build a private key from a seed, so this is accomplished by providing the
+   * seed to the key pair generator as the source of randomness.
+   *
+   * @param seed         the 32 byte seed
+   * @param parameterSet the ML-DSA parameter set, one of ML-DSA-44, ML-DSA-65 or ML-DSA-87
+   * @return the key pair
+   */
+  public static java.security.KeyPair deriveMLDSAKeyPairFromSeed(byte[] seed, String parameterSet) throws NoSuchAlgorithmException, InvalidAlgorithmParameterException {
+    // Ensure the parameter set is expected
+    getMLDSAPublicKeyLength(parameterSet);
+
+    if (seed == null || seed.length != 32) {
+      throw new IllegalArgumentException("The provided ML-DSA seed length is unexpected. Expected [32] but found [" + (seed == null ? null : seed.length) + "]");
+    }
+
+    KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance(parameterSet);
+    keyPairGenerator.initialize(new NamedParameterSpec(parameterSet), new SecureRandom() {
+      private boolean used;
+
+      public void nextBytes(byte[] bytes) {
+        // The key generation consumes exactly one 32 byte seed. If the provider asks for anything else, the generated key
+        // would not be derived from the seed, so fail rather than return the wrong key.
+        if (used || bytes.length != seed.length) {
+          throw new IllegalStateException("Unable to derive the ML-DSA key pair from the seed. The provider requested an unexpected amount of random data.");
+        }
+
+        used = true;
+        System.arraycopy(seed, 0, bytes, 0, seed.length);
+      }
+    });
+
+    return keyPairGenerator.generateKeyPair();
+  }
+
+  /**
+   * Return the ML-DSA parameter set of the provided key by reading the Object Identifier from the encoded key.
+   *
+   * @param key the key
+   * @return the parameter set name such as ML-DSA-44, ML-DSA-65 or ML-DSA-87, or null if the key is not an ML-DSA key.
+   */
+  public static String getMLDSAParameterSet(Key key) throws IOException {
+    if (!isMLDSAKey(key)) {
+      return null;
+    }
+
+    // SubjectPublicKeyInfo ::= SEQUENCE { algorithm AlgorithmIdentifier, subjectPublicKey BIT STRING }
+    // PrivateKeyInfo       ::= SEQUENCE { version Version, algorithm AlgorithmIdentifier, privateKey OCTET STRING }
+    DerValue[] sequence = new DerInputStream(key.getEncoded()).getSequence();
+    DerValue algorithmIdentifier = key instanceof PrivateKey ? sequence[1] : sequence[0];
+    return getMLDSAParameterSetFromOID(algorithmIdentifier.getOID().decode());
+  }
+
+  /**
+   * @param oid the Object Identifier
+   * @return the ML-DSA parameter set name such as ML-DSA-44, ML-DSA-65 or ML-DSA-87, or null if the OID is not an ML-DSA OID.
+   */
+  public static String getMLDSAParameterSetFromOID(String oid) {
+    return switch (oid) {
+      case ML_DSA_44 -> "ML-DSA-44";
+      case ML_DSA_65 -> "ML-DSA-65";
+      case ML_DSA_87 -> "ML-DSA-87";
+      default -> null;
+    };
+  }
+
+  /**
+   * Return the raw ML-DSA public key as defined by FIPS 204 from an X.509 encoded ML-DSA public key.
+   *
+   * @param publicKey the ML-DSA public key
+   * @return the raw public key bytes
+   */
+  public static byte[] getMLDSAPublicKeyBytes(PublicKey publicKey) throws IOException {
+    String parameterSet = getMLDSAParameterSet(publicKey);
+    if (parameterSet == null) {
+      throw new IllegalArgumentException("Expected an ML-DSA public key but found [" + publicKey.getAlgorithm() + "]");
+    }
+
+    // The BIT STRING value is prefixed by a single byte indicating the number of unused bits, this will always be 0.
+    byte[] bitString = new DerInputStream(publicKey.getEncoded()).getSequence()[1].toByteArray();
+    byte[] publicKeyBytes = Arrays.copyOfRange(bitString, 1, bitString.length);
+
+    int expectedLength = getMLDSAPublicKeyLength(parameterSet);
+    if (bitString[0] != 0 || publicKeyBytes.length != expectedLength) {
+      throw new IllegalArgumentException("The provided ML-DSA public key is malformed. Expected a [" + expectedLength + "] byte public key for [" + parameterSet + "].");
+    }
+
+    return publicKeyBytes;
+  }
+
+  /**
+   * @param parameterSet the ML-DSA parameter set, one of ML-DSA-44, ML-DSA-65 or ML-DSA-87
+   * @return the length in bytes of the raw public key for the provided parameter set.
+   */
+  public static int getMLDSAPublicKeyLength(String parameterSet) {
+    return switch (parameterSet) {
+      case "ML-DSA-44" -> 1312;
+      case "ML-DSA-65" -> 1952;
+      case "ML-DSA-87" -> 2592;
+      case null, default ->
+          throw new IllegalArgumentException("You specified an unsupported ML-DSA parameter set. The parameter set [" + parameterSet + "]"
+              + " is not supported. You must use ML-DSA-44, ML-DSA-65 or ML-DSA-87.");
+    };
+  }
+
+  /**
+   * @param key the key
+   * @return true if the provided key is an ML-DSA key.
+   */
+  public static boolean isMLDSAKey(Key key) {
+    // The JCA reports ML-DSA, other providers may report the parameter set such as ML-DSA-44
+    return key != null && key.getAlgorithm() != null && key.getAlgorithm().toUpperCase(Locale.ROOT).startsWith("ML-DSA");
   }
 
   /**

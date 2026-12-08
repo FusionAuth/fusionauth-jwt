@@ -1,0 +1,154 @@
+/*
+ * Copyright (c) 2026, FusionAuth, All Rights Reserved
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+ * either express or implied. See the License for the specific
+ * language governing permissions and limitations under the License.
+ */
+
+package io.fusionauth.jwks;
+
+import io.fusionauth.jwks.domain.JSONWebKey;
+import io.fusionauth.jwt.BaseJWTTest;
+import io.fusionauth.jwt.JWTUtils;
+import io.fusionauth.jwt.domain.Algorithm;
+import io.fusionauth.jwt.domain.JWT;
+import io.fusionauth.jwt.domain.KeyType;
+import io.fusionauth.jwt.mldsa.MLDSASigner;
+import io.fusionauth.jwt.mldsa.MLDSAVerifier;
+import io.fusionauth.jwt.json.Mapper;
+import io.fusionauth.pem.domain.PEM;
+import org.testng.annotations.DataProvider;
+import org.testng.annotations.Test;
+
+import java.security.PublicKey;
+import java.util.Base64;
+import java.util.Map;
+
+import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertFalse;
+import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertTrue;
+
+/**
+ * @author Brent Halsey
+ */
+public class MLDSAJSONWebKeyTest extends BaseJWTTest {
+  @DataProvider(name = "parameterSets")
+  public Object[][] parameterSets() {
+    // Expected thumbprints were calculated independently using the RFC 9964 required members: alg, kty and pub
+    return new Object[][]{
+        {"44", Algorithm.ML_DSA_44, 1312, "IFB1hPtEjyelXNaUZlbwuWX05IeyMZ4y2yyEyW02Zpg"},
+        {"65", Algorithm.ML_DSA_65, 1952, "T1xt6PBIXpSNI7SUKG4jso2x3x38mf-CSTS19LQo6ms"},
+        {"87", Algorithm.ML_DSA_87, 2592, "oe6OHeZuqpFH1-PlsbWzzciHAa_mWN9OQyJgZ_ZVrRw"}
+    };
+  }
+
+  @Test(dataProvider = "parameterSets")
+  @SuppressWarnings("unchecked")
+  public void build_and_parse(String parameterSet, Algorithm algorithm, int publicKeyLength, String thumbprint) {
+    PublicKey publicKey = PEM.decode(getPath("ml_dsa_" + parameterSet + "_public_key.pem")).publicKey;
+
+    JSONWebKey key = JSONWebKey.build(publicKey);
+    assertEquals(key.kty, KeyType.AKP);
+    assertEquals(key.alg, algorithm);
+    assertEquals(key.use, "sig");
+    assertNull(key.priv);
+    assertNull(key.crv);
+    assertNull(key.x);
+    assertEquals(Base64.getUrlDecoder().decode(key.pub).length, publicKeyLength);
+
+    // Same result when building from the PEM
+    assertEquals(JSONWebKey.build(readFile("ml_dsa_" + parameterSet + "_public_key.pem")), key);
+
+    // JSON uses the JOSE names
+    Map<String, Object> json = Mapper.deserialize(key.toJSON().getBytes(), Map.class);
+    assertEquals(json.get("kty"), "AKP");
+    assertEquals(json.get("alg"), "ML-DSA-" + parameterSet);
+    assertEquals(json.get("pub"), key.pub);
+
+    // JSON round trip
+    JSONWebKey deserialized = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
+    assertEquals(deserialized, key);
+
+    // Parse back to an equivalent public key
+    assertEquals(JSONWebKey.parse(deserialized), publicKey);
+    assertFalse(new JSONWebKeyParser().containsPrivateKeyParams(deserialized));
+
+    // RFC 7638 thumbprint using the RFC 9964 required members
+    assertEquals(JWTUtils.generateJWS_kid_S256(key), thumbprint);
+
+    // A JWT signed with the seed private key can be verified with the parsed public key
+    String encodedJWT = JWT.getEncoder().encode(new JWT().setSubject("123"), MLDSASigner.newSigner(readFile("ml_dsa_" + parameterSet + "_private_key_seed.pem")));
+    assertEquals(JWT.getDecoder().decode(encodedJWT, MLDSAVerifier.newVerifier(JSONWebKey.parse(deserialized))).subject, "123");
+  }
+
+  @Test
+  public void certificate() {
+    // The BC FIPS X.509 CertificateFactory does not currently support ML-DSA, and returns a null public key.
+    if (FipsEnabled) {
+      return;
+    }
+
+    JSONWebKey key = JSONWebKey.build(readFile("ml_dsa_65_certificate.pem"));
+    assertEquals(key.kty, KeyType.AKP);
+    assertEquals(key.alg, Algorithm.ML_DSA_65);
+    assertEquals(key.x5c.size(), 1);
+    assertEquals(key.pub, JSONWebKey.build(PEM.decode(getPath("ml_dsa_65_public_key.pem")).publicKey).pub);
+
+    // The x5c is verified when parsed
+    assertEquals(JSONWebKey.parse(key), PEM.decode(getPath("ml_dsa_65_public_key.pem")).publicKey);
+
+    // An x5c that does not match the public key is rejected
+    JSONWebKey hacked = JSONWebKey.build(PEM.decode(getPath("ml_dsa_65_public_key.pem")).publicKey);
+    hacked.pub = JSONWebKey.build(JWTUtils.generate_ML_DSA_65_KeyPair().publicKey).pub;
+    hacked.x5c = key.x5c;
+    expectException(JSONWebKeyParserException.class, () -> JSONWebKey.parse(hacked));
+  }
+
+  @Test
+  public void parse_invalid() {
+    JSONWebKey key = JSONWebKey.build(PEM.decode(getPath("ml_dsa_44_public_key.pem")).publicKey);
+
+    // The alg does not match the length of the public key
+    JSONWebKey wrongAlg = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
+    wrongAlg.alg = Algorithm.ML_DSA_65;
+    expectException(JSONWebKeyParserException.class, () -> JSONWebKey.parse(wrongAlg));
+
+    // The alg is required
+    JSONWebKey missingAlg = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
+    missingAlg.alg = null;
+    expectException(JSONWebKeyParserException.class, () -> JSONWebKey.parse(missingAlg));
+
+    // The pub is required
+    JSONWebKey missingPub = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
+    missingPub.pub = null;
+    expectException(JSONWebKeyParserException.class, () -> JSONWebKey.parse(missingPub));
+
+    // Private key params
+    JSONWebKey withPriv = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
+    withPriv.priv = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    assertTrue(new JSONWebKeyParser().containsPrivateKeyParams(withPriv));
+  }
+
+  @Test
+  public void private_key_not_supported() {
+    // RFC 9964 requires the priv to be the seed which is not available from a JCA private key
+    expectException(JSONWebKeyBuilderException.class, () -> JSONWebKey.build(PEM.decode(getPath("ml_dsa_44_private_key_seed.pem")).privateKey));
+    expectException(JSONWebKeyBuilderException.class, () -> JSONWebKey.build(readFile("ml_dsa_44_private_key_expanded.pem")));
+  }
+
+  @Test
+  public void add_named_properties() {
+    expectException(JSONWebKeyBuilderException.class, () -> new JSONWebKey().add("pub", "foo"));
+    expectException(JSONWebKeyBuilderException.class, () -> new JSONWebKey().add("priv", "foo"));
+  }
+}

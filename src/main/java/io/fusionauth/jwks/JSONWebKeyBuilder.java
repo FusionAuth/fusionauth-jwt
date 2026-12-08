@@ -83,6 +83,13 @@ public class JSONWebKeyBuilder {
     JSONWebKey key = new JSONWebKey();
 
     key.kty = getKeyType(privateKey);
+    if (key.kty == KeyType.AKP) {
+      // RFC 9964 requires the priv parameter to be the 32 byte seed. The JCA ML-DSA private key only exposes the expanded
+      // private key, so the seed is not available.
+      throw new JSONWebKeyBuilderException("Building a JSON Web Key from an ML-DSA private key is not supported. RFC 9964 requires the [priv] "
+          + "parameter to contain the private key seed which is not available from the private key. Build the JSON Web Key from the public key instead.");
+    }
+
     key.use = "sig";
     if (privateKey instanceof RSAPrivateKey rsaPrivateKey) {
       key.n = base64EncodeUint(rsaPrivateKey.getModulus());
@@ -198,6 +205,18 @@ public class JSONWebKeyBuilder {
       }
 
       key.x = base64EncodeUint(new BigInteger(publicKeyBytes), keyLength);
+    } else if (key.kty == KeyType.AKP) {
+      try {
+        // The alg is required for an AKP key per RFC 9964
+        key.alg = Algorithm.fromName(KeyUtils.getMLDSAParameterSet(publicKey));
+        key.pub = Base64.getUrlEncoder().withoutPadding().encodeToString(KeyUtils.getMLDSAPublicKeyBytes(publicKey));
+      } catch (Exception e) {
+        throw new JSONWebKeyBuilderException("Unable to read the public key from the DER encoded ML-DSA key.", e);
+      }
+
+      if (key.alg == null) {
+        throw new JSONWebKeyBuilderException("Unable to determine the ML-DSA parameter set of the public key.");
+      }
     }
 
     return key;
@@ -270,6 +289,8 @@ public class JSONWebKeyBuilder {
       case "EC" -> KeyType.EC;
       // JCE returns EdDSA, and BC returns Ed25519 or Ed448 respectively
       case "EdDSA", "Ed25519", "Ed448" -> KeyType.OKP;
+      // JCE returns ML-DSA, other providers may return the parameter set such as ML-DSA-44
+      case "ML-DSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87" -> KeyType.AKP;
       default -> null;
     };
   }

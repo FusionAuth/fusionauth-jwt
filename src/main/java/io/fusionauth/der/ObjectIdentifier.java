@@ -60,6 +60,21 @@ public class ObjectIdentifier implements Buildable<ObjectIdentifier> {
   public static final String EdDSA_448 = "1.3.101.113";
 
   /**
+   * Module-Lattice-Based Digital Signature Algorithm (ML-DSA) ML-DSA-44 (FIPS 204, RFC 9881)
+   */
+  public static final String ML_DSA_44 = "2.16.840.1.101.3.4.3.17";
+
+  /**
+   * Module-Lattice-Based Digital Signature Algorithm (ML-DSA) ML-DSA-65 (FIPS 204, RFC 9881)
+   */
+  public static final String ML_DSA_65 = "2.16.840.1.101.3.4.3.18";
+
+  /**
+   * Module-Lattice-Based Digital Signature Algorithm (ML-DSA) ML-DSA-87 (FIPS 204, RFC 9881)
+   */
+  public static final String ML_DSA_87 = "2.16.840.1.101.3.4.3.19";
+
+  /**
    * RSA Public Key cryptography
    */
   public static final String RSA_ENCRYPTION = "1.2.840.113549.1.1.1";
