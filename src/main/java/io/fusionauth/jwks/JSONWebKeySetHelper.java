@@ -16,12 +16,19 @@
 
 package io.fusionauth.jwks;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import io.fusionauth.http.AbstractHttpHelper;
 import io.fusionauth.jwks.domain.JSONWebKey;
 import io.fusionauth.jwt.json.Mapper;
 
+import java.io.IOException;
 import java.net.HttpURLConnection;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -155,6 +162,33 @@ public class JSONWebKeySetHelper extends AbstractHttpHelper {
   // Note, with the introduction of the Java Platform Module System (JPMS), private classes are no longer visible via
   // reflection. To ensure Jackson can de-serialize this class, it must be public.
   public static class JSONWebKeySetResponse {
+    @JsonDeserialize(using = TolerantJSONWebKeyListDeserializer.class)
     public List<JSONWebKey> keys;
+  }
+
+  /**
+   * Builds the list of keys one member at a time. Per RFC 7517 section 5, a member that cannot be understood, such as
+   * one with an unrecognized <code>kty</code> or <code>alg</code>, is skipped so that the remaining keys are still
+   * usable. A response that is not a JSON array of keys is still an error.
+   */
+  public static class TolerantJSONWebKeyListDeserializer extends JsonDeserializer<List<JSONWebKey>> {
+    @Override
+    public List<JSONWebKey> deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+      JsonNode node = parser.readValueAsTree();
+      if (node == null || !node.isArray()) {
+        return (List<JSONWebKey>) context.handleUnexpectedToken(List.class, parser);
+      }
+
+      List<JSONWebKey> keys = new ArrayList<>(node.size());
+      for (JsonNode member : node) {
+        try {
+          keys.add(parser.getCodec().treeToValue(member, JSONWebKey.class));
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+          // RFC 7517 section 5: SHOULD ignore JWKs that are not understood.
+        }
+      }
+
+      return keys;
+    }
   }
 }

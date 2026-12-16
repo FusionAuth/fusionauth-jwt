@@ -17,6 +17,8 @@
 package io.fusionauth.jwks;
 
 import io.fusionauth.jwks.domain.JSONWebKey;
+import io.fusionauth.jwt.domain.KeyType;
+import io.fusionauth.jwt.json.Mapper;
 import org.testng.annotations.Test;
 
 import java.net.HttpURLConnection;
@@ -29,6 +31,19 @@ import static org.testng.Assert.assertEquals;
  * @author Daniel DeGroff
  */
 public class JSONWebKeySetHelperTest {
+  @Test
+  public void ignore_unknown_key_type() throws Exception {
+    // RFC 7517 section 5: ignore members that are not understood, keep the rest.
+    byte[] jwkSet;
+    try (var is = getClass().getResourceAsStream("/jwk/unknown_kty.json")) {
+      jwkSet = is.readAllBytes();
+    }
+    List<JSONWebKey> keys = Mapper.deserialize(jwkSet, JSONWebKeySetHelper.JSONWebKeySetResponse.class).keys;
+    assertEquals(keys.size(), 1);
+    assertEquals(keys.get(0).kid, "3");
+    assertEquals(keys.get(0).kty, KeyType.EC);
+  }
+
   @Test
   public void test() throws Exception {
     // Retrieve keys using the issuer, well known openid-configuration endpoint and well known JWKS endpoint, all should be equal.
