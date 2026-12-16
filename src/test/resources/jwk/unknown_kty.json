@@ -8,6 +8,13 @@
       "pub": "abcdefg"
     },
     {
+      "kty": "AKP",
+      "alg": "FN-DSA-512",
+      "use": "sig",
+      "kid": "fn-dsa-key-2026-01",
+      "pub": "V53SIdVF...truncated_897_bytes_base64url...uvw2nuCQ"
+    },
+    {
       "kty": "fake",
       "alg": "nosuchalg",
       "foo": "abcdefg",
