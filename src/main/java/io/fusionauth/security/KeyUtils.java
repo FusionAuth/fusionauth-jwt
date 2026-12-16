@@ -304,7 +304,7 @@ public class KeyUtils {
    * @param key the key
    * @return the length in bites of the provided key.
    */
-  public static int getKeyLength(Key key) {
+  public static int getKeyLength(Key key) { // TODO - update to handle ML-DSA
     if (key instanceof ECKey) {
       int bytes;
       if (key instanceof ECPublicKey ecPublicKey) {
