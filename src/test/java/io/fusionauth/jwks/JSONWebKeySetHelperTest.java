@@ -35,15 +35,17 @@ public class JSONWebKeySetHelperTest {
   public void ignore_unknown_key_type() throws Exception {
     // RFC 7517 section 5: ignore members that are not understood, keep the rest.
     // Test payload contains ML-DSA-44, FN-DSA-512, fake, and an EC key
-    // The first three should be ignored
+    // The FN-DSA and fake keys should be ignored
     byte[] jwkSet;
     try (var is = getClass().getResourceAsStream("/jwk/unknown_kty.json")) {
       jwkSet = is.readAllBytes();
     }
     List<JSONWebKey> keys = Mapper.deserialize(jwkSet, JSONWebKeySetHelper.JSONWebKeySetResponse.class).keys;
-    assertEquals(keys.size(), 1);
-    assertEquals(keys.getFirst().kid, "3");
-    assertEquals(keys.getFirst().kty, KeyType.EC);
+    assertEquals(keys.size(), 2);
+    assertEquals(keys.getFirst().kid, "1");
+    assertEquals(keys.getFirst().kty, KeyType.AKP);
+    assertEquals(keys.get(1).kid, "3");
+    assertEquals(keys.get(1).kty, KeyType.EC);
   }
 
   @Test
