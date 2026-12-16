@@ -47,6 +47,34 @@ public class JSONWebKeySetHelperTest {
   }
 
   @Test
+  public void ignore_null_non_object_and_missing_kty_members() throws Exception {
+    String json = """
+        {
+          "keys": [
+            null,
+            1,
+            "abc",
+            [],
+            {},
+            {
+              "kid": "no-kty"
+            },
+            {
+              "kty": "EC",
+              "kid": "ok",
+              "crv": "P-256",
+              "alg": "ES256",
+              "x": "NIWpsIea0qzB22S0utDG8dGFYqEInv9C7ZgZuKtwjno",
+              "y": "iVFFtTgiInz_fjh-n1YqbibnUb2vtBZFs3wPpQw3mc0"
+            }
+          ]
+        }""";
+    List<JSONWebKey> keys = Mapper.deserialize(json.getBytes(java.nio.charset.StandardCharsets.UTF_8), JSONWebKeySetHelper.JSONWebKeySetResponse.class).keys;
+    assertEquals(keys.size(), 1);
+    assertEquals(keys.getFirst().kid, "ok");
+  }
+
+  @Test
   public void test() throws Exception {
     // Retrieve keys using the issuer, well known openid-configuration endpoint and well known JWKS endpoint, all should be equal.
 

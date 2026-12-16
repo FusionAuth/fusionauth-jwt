@@ -181,8 +181,17 @@ public class JSONWebKeySetHelper extends AbstractHttpHelper {
 
       List<JSONWebKey> keys = new ArrayList<>(node.size());
       for (JsonNode member : node) {
+        // Skip anything that is not a JSON object, a null or scalar member is not a usable key.
+        if (!member.isObject()) {
+          continue;
+        }
+
         try {
-          keys.add(parser.getCodec().treeToValue(member, JSONWebKey.class));
+          JSONWebKey key = parser.getCodec().treeToValue(member, JSONWebKey.class);
+          // kty is required, a key without one is not usable.
+          if (key != null && key.kty != null) {
+            keys.add(key);
+          }
         } catch (JsonProcessingException | IllegalArgumentException e) {
           // RFC 7517 section 5: SHOULD ignore JWKs that are not understood.
         }
