@@ -17,9 +17,11 @@
 package io.fusionauth.jwks;
 
 import io.fusionauth.jwks.domain.JSONWebKey;
+import io.fusionauth.jwt.domain.Algorithm;
 import io.fusionauth.jwt.domain.KeyType;
 import io.fusionauth.pem.PEMEncoder;
 import io.fusionauth.pem.domain.PEM;
+import io.fusionauth.security.KeyUtils;
 
 import java.math.BigInteger;
 import java.security.AlgorithmParameters;
@@ -40,6 +42,7 @@ import java.security.spec.KeySpec;
 import java.security.spec.NamedParameterSpec;
 import java.security.spec.RSAPrivateCrtKeySpec;
 import java.security.spec.RSAPublicKeySpec;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
 
@@ -115,6 +118,30 @@ public class JSONWebKeyParser {
 
         KeySpec keySpec = new EdECPublicKeySpec(new NamedParameterSpec(key.crv), new EdECPoint(xOdd, y));
         return KeyFactory.getInstance(key.crv).generatePublic(keySpec);
+      } else if (key.kty == KeyType.AKP) {
+        // The alg is required for an AKP key per RFC 9964, and identifies the ML-DSA parameter set.
+        if (key.alg != Algorithm.ML_DSA_44 && key.alg != Algorithm.ML_DSA_65 && key.alg != Algorithm.ML_DSA_87) {
+          throw new UnsupportedOperationException("Only an ML-DSA-44, ML-DSA-65 or ML-DSA-87 AKP JSON Web key may be parsed.");
+        }
+
+        if (key.pub == null) {
+          throw new JSONWebKeyParserException("The AKP JSON Web key is missing the required [pub] parameter.");
+        }
+
+        byte[] publicKeyBytes = Base64.getUrlDecoder().decode(key.pub);
+        int expectedLength = KeyUtils.getMLDSAPublicKeyLength(key.alg.getName());
+        if (publicKeyBytes.length != expectedLength) {
+          throw new JSONWebKeyParserException("Expected the [pub] parameter to contain a [" + expectedLength + "] byte public key for [" + key.alg.getName() + "] but found [" + publicKeyBytes.length + "] bytes.");
+        }
+
+        PublicKey publicKey = KeyUtils.buildMLDSAPublicKey(publicKeyBytes, key.alg.getName());
+
+        // If the x5c is non-null, verify the public key
+        if (key.x5c != null && !key.x5c.isEmpty()) {
+          verifyX5cAKP(key, publicKeyBytes);
+        }
+
+        return publicKey;
       }
     } catch (JSONWebKeyParserException e) {
       throw e;
@@ -122,7 +149,7 @@ public class JSONWebKeyParser {
       throw new JSONWebKeyParserException("Failed to parse the provided JSON Web Key", e);
     }
 
-    throw new UnsupportedOperationException("Only RSA, EC or OKP JSON Web Keys may be parsed.");
+    throw new UnsupportedOperationException("Only RSA, EC, OKP or AKP JSON Web Keys may be parsed.");
   }
 
   /**
@@ -163,9 +190,12 @@ public class JSONWebKeyParser {
       } else {
         return false;
       }
+    } else if (key.kty == KeyType.AKP) {
+      // ML-DSA Public keys have alg and pub
+      return key.priv != null;
     }
 
-    throw new UnsupportedOperationException("Only RSA, EC or OKP JSON Web Keys may be parsed.");
+    throw new UnsupportedOperationException("Only RSA, EC, OKP or AKP JSON Web Keys may be parsed.");
   }
 
   private void verifyX5cEC(JSONWebKey key, BigInteger expectedXCoordinate, BigInteger expectedYCoordinate) {
@@ -187,6 +217,21 @@ public class JSONWebKeyParser {
     //noinspection SuspiciousNameCombination
     if (!point.getAffineY().equals(expectedYCoordinate)) {
       throw new JSONWebKeyParserException("Expected a y coordinate value of [" + expectedYCoordinate + "] but found [" + point.getAffineY() + "].  The certificate found in [x5c] does not match the [y] coordinate property.");
+    }
+  }
+
+  private void verifyX5cAKP(JSONWebKey key, byte[] expectedPublicKey) throws Exception {
+    // The first key in this array MUST contain the public key.
+    // >  https://tools.ietf.org/html/rfc7517#section-4.7
+    String encodedCertificate = key.x5c.get(0);
+    String pem = new PEMEncoder().parseEncodedCertificate(encodedCertificate);
+    PublicKey actual = PEM.decode(pem).publicKey;
+    if (!KeyUtils.isMLDSAKey(actual) || !key.alg.getName().equals(KeyUtils.getMLDSAParameterSet(actual))) {
+      throw new JSONWebKeyParserException("The public key found in the [x5c] property does not match the expected key type specified by the [kty] and [alg] properties.");
+    }
+
+    if (!Arrays.equals(KeyUtils.getMLDSAPublicKeyBytes(actual), expectedPublicKey)) {
+      throw new JSONWebKeyParserException("The certificate found in [x5c] does not match the [pub] property.");
     }
   }
 
