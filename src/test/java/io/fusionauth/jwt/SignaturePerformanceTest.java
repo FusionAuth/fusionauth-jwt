@@ -46,17 +46,16 @@ import static org.testng.Assert.assertEquals;
  * Compares the cost of generating a key pair, signing, and verifying a JWT for each of the supported signature algorithms.
  * <p>
  * This is a measurement and not a pass / fail test, so it is skipped by default to keep the regular test run fast and
- * stable. No timing is asserted, only that every signed JWT can be verified. To run it, set the environment variable
- * <code>JWT_PERF=true</code>, optionally set <code>JWT_PERF_SECONDS</code> to change the measured duration per operation
+ * stable. No timing is asserted, only that every signed JWT can be verified.
+ * To run it with savant, pass in the --performance flag.
+ * Optionally set <code>JWT_PERF_SECONDS</code> to change the measured duration per operation
  * (default 2), and run a single mode so the results are not repeated:
  * <pre>
- *   JWT_PERF=true sb test --jca
- *   JWT_PERF=true sb test --fips
+ *   sb test --jca --performance
+ *   sb test --fips --performance
  * </pre>
  * Both the signing and verifying cost include building and parsing the JWT, which is what a caller will experience, and is
  * negligible when compared to the asymmetric algorithms. The signer and verifier are built once.
- *
- * @author Brent Halsey
  */
 public class SignaturePerformanceTest extends BaseJWTTest {
   private final List<Result> results = new ArrayList<>();
@@ -65,14 +64,10 @@ public class SignaturePerformanceTest extends BaseJWTTest {
 
   @BeforeClass
   public void beforeClass() {
-    if (!Boolean.parseBoolean(System.getenv("JWT_PERF"))) {
-      throw new SkipException("Performance test skipped. Set the environment variable JWT_PERF=true to run it.");
-    }
-
     seconds = Integer.parseInt(System.getenv().getOrDefault("JWT_PERF_SECONDS", "2"));
   }
 
-  @Test
+  @Test(groups="performance")
   public void compare() {
     String secret = JWTUtils.generateSHA256_HMACSecret();
     measure("HS256", null, () -> new Pair(HMACSigner.newSHA256Signer(secret), HMACVerifier.newVerifier(secret)));
