@@ -168,8 +168,10 @@ public class MLDSASignerTest extends BaseJWTTest {
     assertNotNull(expanded.privateKey);
     assertNull(expanded.publicKey);
 
-    // All three formats represent the same private key
-    assertEquals(expanded.privateKey.getEncoded(), PEM.decode(getPath("ml_dsa_" + parameterSet + "_private_key_seed.pem")).privateKey.getEncoded());
+    // All three formats represent the same key pair. The encoded form of a seed derived key depends on the provider and the
+    // jdk.mldsa.pkcs8.encoding security property, so prove it by verifying a signature from the expanded key instead.
+    String encodedJWT = JWT.getEncoder().encode(new JWT().setSubject("1234567890"), MLDSASigner.newSigner(expanded.privateKey));
+    assertEquals(JWT.getDecoder().decode(encodedJWT, MLDSAVerifier.newVerifier(publicPEM.publicKey)).subject, "1234567890");
 
     // Round trip through the encoder
     String encoded = PEM.encode(publicPEM.publicKey);

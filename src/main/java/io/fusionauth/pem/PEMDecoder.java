@@ -28,16 +28,18 @@ import io.fusionauth.security.KeyUtils;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.InvalidParameterException;
 import java.security.KeyFactory;
-import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.Signature;
+import java.security.SignatureException;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.interfaces.ECPrivateKey;
@@ -375,9 +377,12 @@ public class PEMDecoder {
 
       java.security.KeyPair keyPair = KeyUtils.deriveMLDSAKeyPairFromSeed(both[0].toByteArray(), parameterSet);
 
-      // RFC 9881 Section 8.1 - ensure the seed and the expanded key are consistent.
+      // RFC 9881 Section 8.1 - ensure the seed and the expanded key are consistent. Comparing the encoded keys is not reliable
+      // because the PKCS #8 format of the derived key depends on the provider, and on the jdk.mldsa.pkcs8.encoding security
+      // property in the JDK, which defaults to the seed format as of Java 25.0.5. Instead, prove the expanded key belongs to the
+      // key pair derived from the seed by signing with the expanded key and verifying with the derived public key.
       PrivateKey expanded = generateExpandedMLDSAPrivateKey(algorithmOID, both[1].toByteArray());
-      if (!MessageDigest.isEqual(expanded.getEncoded(), keyPair.getPrivate().getEncoded())) {
+      if (!isMLDSAKeyPairConsistent(expanded, keyPair.getPublic(), parameterSet)) {
         throw new InvalidKeyException("Could not decode the ML-DSA private key. The seed and the expanded private key are not consistent.");
       }
 
@@ -385,6 +390,23 @@ public class PEMDecoder {
     }
 
     throw new InvalidKeyException("Could not decode the ML-DSA private key. Expected the private key to be encoded as a seed, an expanded key, or both.");
+  }
+
+  private boolean isMLDSAKeyPairConsistent(PrivateKey privateKey, PublicKey publicKey, String parameterSet) throws NoSuchAlgorithmException, InvalidKeyException {
+    byte[] message = "ML-DSA key pair consistency check".getBytes(StandardCharsets.UTF_8);
+    try {
+      Signature signer = Signature.getInstance(parameterSet);
+      signer.initSign(privateKey);
+      signer.update(message);
+      byte[] signature = signer.sign();
+
+      Signature verifier = Signature.getInstance(parameterSet);
+      verifier.initVerify(publicKey);
+      verifier.update(message);
+      return verifier.verify(signature);
+    } catch (SignatureException e) {
+      return false;
+    }
   }
 
   private PrivateKey generateExpandedMLDSAPrivateKey(ObjectIdentifier algorithmOID, byte[] expandedKey) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException {
