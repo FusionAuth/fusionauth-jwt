@@ -1,0 +1,34 @@
+{
+  "keys": [
+    {
+      "kty": "AKP",
+      "alg": "ML-DSA-44",
+      "use": "sig",
+      "kid": "1",
+      "pub": "abcdefg"
+    },
+    {
+      "kty": "AKP",
+      "alg": "FN-DSA-512",
+      "use": "sig",
+      "kid": "fn-dsa-key-2026-01",
+      "pub": "V53SIdVF...truncated_897_bytes_base64url...uvw2nuCQ"
+    },
+    {
+      "kty": "fake",
+      "alg": "nosuchalg",
+      "foo": "abcdefg",
+      "use": "sig",
+      "kid": "2"
+    },
+    {
+      "kid": "3",
+      "alg": "ES256",
+      "crv": "P-256",
+      "kty": "EC",
+      "use": "sig",
+      "x": "NIWpsIea0qzB22S0utDG8dGFYqEInv9C7ZgZuKtwjno",
+      "y": "iVFFtTgiInz_fjh-n1YqbibnUb2vtBZFs3wPpQw3mc0"
+    }
+  ]
+}

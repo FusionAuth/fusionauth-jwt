@@ -17,6 +17,8 @@
 package io.fusionauth.jwks;
 
 import io.fusionauth.jwks.domain.JSONWebKey;
+import io.fusionauth.jwt.domain.KeyType;
+import io.fusionauth.jwt.json.Mapper;
 import org.testng.annotations.Test;
 
 import java.net.HttpURLConnection;
@@ -29,6 +31,49 @@ import static org.testng.Assert.assertEquals;
  * @author Daniel DeGroff
  */
 public class JSONWebKeySetHelperTest {
+  @Test
+  public void ignore_unknown_key_type() throws Exception {
+    // RFC 7517 section 5: ignore members that are not understood, keep the rest.
+    // Test payload contains ML-DSA-44, FN-DSA-512, fake, and an EC key
+    // The first three should be ignored
+    byte[] jwkSet;
+    try (var is = getClass().getResourceAsStream("/jwk/unknown_kty.json")) {
+      jwkSet = is.readAllBytes();
+    }
+    List<JSONWebKey> keys = Mapper.deserialize(jwkSet, JSONWebKeySetHelper.JSONWebKeySetResponse.class).keys;
+    assertEquals(keys.size(), 1);
+    assertEquals(keys.getFirst().kid, "3");
+    assertEquals(keys.getFirst().kty, KeyType.EC);
+  }
+
+  @Test
+  public void ignore_null_non_object_and_missing_kty_members() throws Exception {
+    String json = """
+        {
+          "keys": [
+            null,
+            1,
+            "abc",
+            [],
+            {},
+            {
+              "kid": "no-kty"
+            },
+            {
+              "kty": "EC",
+              "kid": "ok",
+              "crv": "P-256",
+              "alg": "ES256",
+              "x": "NIWpsIea0qzB22S0utDG8dGFYqEInv9C7ZgZuKtwjno",
+              "y": "iVFFtTgiInz_fjh-n1YqbibnUb2vtBZFs3wPpQw3mc0"
+            }
+          ]
+        }""";
+    List<JSONWebKey> keys = Mapper.deserialize(json.getBytes(java.nio.charset.StandardCharsets.UTF_8), JSONWebKeySetHelper.JSONWebKeySetResponse.class).keys;
+    assertEquals(keys.size(), 1);
+    assertEquals(keys.getFirst().kid, "ok");
+  }
+
   @Test
   public void test() throws Exception {
     // Retrieve keys using the issuer, well known openid-configuration endpoint and well known JWKS endpoint, all should be equal.
