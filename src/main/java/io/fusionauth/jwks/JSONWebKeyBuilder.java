@@ -195,7 +195,7 @@ public class JSONWebKeyBuilder {
       // Intentionally not returning the y coordinate for an Ed25519 or Ed448 key.
       // - The x coordinate contains the complete public key. This contains the y coordinate
       //   and a single bit indicating the sign of the x coordinate.
-      int keyLength = KeyUtils.getKeyLength(publicKey);
+      int keyLengthBytes = KeyUtils.getKeyLength(publicKey) / 8;
       byte[] publicKeyBytes;
       try {
         var sequence = new DerInputStream(publicKey.getEncoded()).getSequence();
@@ -204,7 +204,7 @@ public class JSONWebKeyBuilder {
         throw new JSONWebKeyBuilderException("Unable to read the public key from the DER encoded key.", e);
       }
 
-      key.x = base64EncodeUint(new BigInteger(publicKeyBytes), keyLength);
+      key.x = base64EncodeUint(new BigInteger(publicKeyBytes), keyLengthBytes);
     } else if (key.kty == KeyType.AKP) {
       try {
         // The alg is required for an AKP key per RFC 9964

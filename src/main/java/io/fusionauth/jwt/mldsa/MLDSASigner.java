@@ -37,8 +37,6 @@ import java.util.Objects;
  * This class can sign a JWT using ML-DSA-44, ML-DSA-65 or ML-DSA-87 as defined by FIPS 204 and RFC 9964.
  * <p>
  * The algorithm is determined by the parameter set of the provided private key.
- *
- * @author Brent Halsey
  */
 public class MLDSASigner implements Signer {
   private final Algorithm algorithm;

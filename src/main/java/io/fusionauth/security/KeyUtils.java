@@ -300,11 +300,19 @@ public class KeyUtils {
 
   /**
    * Return the length of the key in bits.
+   * <ul>
+   *   <li>RSA: the length of the modulus.</li>
+   *   <li>EC: the size of the curve, 256, 384 or 521.</li>
+   *   <li>EdDSA: the parameter b from RFC 8032, which is the length of an encoded key, 256 for Ed25519 and 456 for Ed448.</li>
+   *   <li>ML-DSA: the length of the raw public key as defined by FIPS 204. This is fixed by the parameter set, so a private key reports the
+   *   same length as the public key of the same parameter set.</li>
+   * </ul>
    *
    * @param key the key
-   * @return the length in bites of the provided key.
+   * @return the length in bits of the provided key.
+   * @throws IllegalArgumentException if the key type is not supported or the ML-DSA parameter set cannot be determined.
    */
-  public static int getKeyLength(Key key) { // TODO - update to handle ML-DSA
+  public static int getKeyLength(Key key) {
     if (key instanceof ECKey) {
       int bytes;
       if (key instanceof ECPublicKey ecPublicKey) {
@@ -332,9 +340,18 @@ public class KeyUtils {
       // Only recognizing Ed25519 and Ed448.
       String curve = edECKey.getParams().getName();
       if ("Ed25519".equals(curve)) {
-        return 32;
+        return 256;
       } else if ("Ed448".equals(curve)) {
-        return 57;
+        return 456;
+      }
+    } else if (isMLDSAKey(key)) {
+      try {
+        String parameterSet = getMLDSAParameterSet(key);
+        if (parameterSet != null) {
+          return getMLDSAPublicKeyLength(parameterSet) * 8;
+        }
+      } catch (IOException e) {
+        throw new IllegalArgumentException("Unable to determine the ML-DSA parameter set of the key.", e);
       }
     }
 

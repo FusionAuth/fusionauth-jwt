@@ -41,9 +41,6 @@ import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
-/**
- * @author Brent Halsey
- */
 public class MLDSASignerTest extends BaseJWTTest {
   @DataProvider(name = "parameterSets")
   public Object[][] parameterSets() {

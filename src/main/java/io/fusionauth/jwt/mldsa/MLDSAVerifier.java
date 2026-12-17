@@ -39,8 +39,6 @@ import java.util.Objects;
  * This class can verify a JWT signed using ML-DSA-44, ML-DSA-65 or ML-DSA-87 as defined by FIPS 204 and RFC 9964.
  * <p>
  * The verifier will only verify a JWT signed with the algorithm matching the parameter set of the provided public key.
- *
- * @author Brent Halsey
  */
 public class MLDSAVerifier implements Verifier {
   private final Algorithm algorithm;

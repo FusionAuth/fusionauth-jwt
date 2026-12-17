@@ -38,9 +38,6 @@ import static org.testng.Assert.assertFalse;
 import static org.testng.Assert.assertNull;
 import static org.testng.Assert.assertTrue;
 
-/**
- * @author Brent Halsey
- */
 public class MLDSAJSONWebKeyTest extends BaseJWTTest {
   @DataProvider(name = "parameterSets")
   public Object[][] parameterSets() {
@@ -94,6 +91,7 @@ public class MLDSAJSONWebKeyTest extends BaseJWTTest {
   @Test
   public void certificate() {
     // The BC FIPS X.509 CertificateFactory does not currently support ML-DSA, and returns a null public key.
+    // This is slated for the 2.2.0 stream (bc-fips-2.2.0.jar)
     if (FipsEnabled) {
       return;
     }
