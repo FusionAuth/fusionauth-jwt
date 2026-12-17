@@ -41,7 +41,7 @@ import static org.testng.Assert.assertEquals;
  *
  * @author Daniel DeGroff
  */
-public class KeyUtilsTests {
+public class KeyUtilsTest {
   @DataProvider(name = "ecKeyLengths")
   public Object[][] ecKeyLengths() {
     return new Object[][]{
