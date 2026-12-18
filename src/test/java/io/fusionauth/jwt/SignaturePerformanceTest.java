@@ -63,7 +63,7 @@ public class SignaturePerformanceTest extends BaseJWTTest {
 
   private int seconds;
 
-  @BeforeClass
+  @BeforeClass(groups="performance")
   public void beforeClass() {
     seconds = Integer.parseInt(System.getenv().getOrDefault("JWT_PERF_SECONDS", "2"));
   }
