@@ -47,12 +47,13 @@ import static org.testng.Assert.assertEquals;
  * <p>
  * This is a measurement and not a pass / fail test, so it is skipped by default to keep the regular test run fast and
  * stable. No timing is asserted, only that every signed JWT can be verified.
- * To run it with savant, pass in the --performance flag.
+ * To run it with savant, pass in the --performance flag. To run it with Maven, enable the performance profile.
  * Optionally set <code>JWT_PERF_SECONDS</code> to change the measured duration per operation
  * (default 2), and run a single mode so the results are not repeated:
  * <pre>
  *   sb test --jca --performance
  *   sb test --fips --performance
+ *   mvn test -Pperformance
  * </pre>
  * Both the signing and verifying cost include building and parsing the JWT, which is what a caller will experience, and is
  * negligible when compared to the asymmetric algorithms. The signer and verifier are built once.
