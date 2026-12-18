@@ -15,7 +15,7 @@ We are very interested in compensating anyone that can identify a security relat
    - `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` (post-quantum, FIPS 204 / RFC 9964)
      - Uses the ML-DSA implementation in the default JCA, available starting with Java 24.
      - ML-DSA private keys may be PEM encoded using any of the `seed`, `expandedKey` or `both` formats described by RFC 9881. When the seed is available, the public key is derived from the private key.
-     - The OpenID Connect `at_hash` and `c_hash` functions do not support ML-DSA. No hash algorithm has been specified for ML-DSA.
+    - The OpenID Connect `at_hash` and `c_hash` functions support ML-DSA using SHAKE256 with a 64-byte output, returning its left-most 32 bytes as a base64url-encoded value.
  - Support for Bouncy Castle JCE or other third party providers.   
  - PEM decoding / encoding
    - Decode PEM files to PrivateKey or PublicKey
