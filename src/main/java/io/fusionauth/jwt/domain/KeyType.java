@@ -21,6 +21,9 @@ import java.util.Objects;
 import static io.fusionauth.der.ObjectIdentifier.EC_ENCRYPTION;
 import static io.fusionauth.der.ObjectIdentifier.EdDSA_25519;
 import static io.fusionauth.der.ObjectIdentifier.EdDSA_448;
+import static io.fusionauth.der.ObjectIdentifier.ML_DSA_44;
+import static io.fusionauth.der.ObjectIdentifier.ML_DSA_65;
+import static io.fusionauth.der.ObjectIdentifier.ML_DSA_87;
 import static io.fusionauth.der.ObjectIdentifier.RSASSA_PSS_ENCRYPTION;
 import static io.fusionauth.der.ObjectIdentifier.RSA_ENCRYPTION;
 
@@ -40,7 +43,11 @@ public enum KeyType {
   RSA("RSA"),
   RSASSA_PSS("RSASSA-PSS"),
   EC("EC"),
-  OKP("EdDSA");
+  OKP("EdDSA"),
+  /**
+   * Algorithm Key Pair as defined by <a href="https://www.rfc-editor.org/rfc/rfc9964">RFC 9964</a>, used for ML-DSA keys.
+   */
+  AKP("ML-DSA");
 
   private final String algorithm;
 
@@ -54,6 +61,7 @@ public enum KeyType {
     return switch (oid) {
       case EC_ENCRYPTION -> EC;
       case EdDSA_448, EdDSA_25519 -> OKP;
+      case ML_DSA_44, ML_DSA_65, ML_DSA_87 -> AKP;
       case RSA_ENCRYPTION -> RSA;
       case RSASSA_PSS_ENCRYPTION -> RSASSA_PSS;
       default -> null;

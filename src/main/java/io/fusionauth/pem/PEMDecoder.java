@@ -34,6 +34,7 @@ import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.InvalidParameterException;
 import java.security.KeyFactory;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
 import java.security.PublicKey;
@@ -42,6 +43,7 @@ import java.security.cert.CertificateFactory;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.EdECPrivateKey;
 import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.spec.EncodedKeySpec;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPrivateCrtKeySpec;
@@ -284,7 +286,12 @@ public class PEMDecoder {
     ObjectIdentifier algorithmOID = new DerInputStream(sequence[1].toByteArray()).getOID();
     KeyType type = KeyType.getKeyTypeFromOid(algorithmOID.decode());
     if (type == null) {
-      throw new InvalidKeyException("Could not decode the private key. Expected an EC, ED or RSA key type but found OID [" + algorithmOID.decode() + "] and was unable to match that to a supported algorithm.");
+      throw new InvalidKeyException("Could not decode the private key. Expected an EC, ED, ML-DSA or RSA key type but found OID [" + algorithmOID.decode() + "] and was unable to match that to a supported algorithm.");
+    }
+
+    // ML-DSA private keys may be encoded using a seed which is not supported by all providers, decode these separately.
+    if (type == KeyType.AKP) {
+      return decode_ML_DSA_PKCS_8(bytes, algorithmOID, sequence[2]);
     }
 
     PrivateKey privateKey = KeyFactory.getInstance(type.getAlgorithm()).generatePrivate(new PKCS8EncodedKeySpec(bytes));
@@ -335,6 +342,118 @@ public class PEMDecoder {
     }
 
     return new PEM(privateKey);
+  }
+
+  private PEM decode_ML_DSA_PKCS_8(byte[] pkcs_8, ObjectIdentifier algorithmOID, DerValue privateKeyOctetString) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException, InvalidKeyException, InvalidAlgorithmParameterException {
+    String parameterSet = KeyUtils.getMLDSAParameterSetFromOID(algorithmOID.decode());
+
+    // The ML-DSA private key is one of three formats as described by RFC 9881 Section 6.
+    // ------------------------------------------------------
+    // ML-DSA-PrivateKey ::= CHOICE {
+    //   seed        [0] OCTET STRING (SIZE (32)),
+    //   expandedKey OCTET STRING,
+    //   both        SEQUENCE {
+    //                 seed        OCTET STRING (SIZE (32)),
+    //                 expandedKey OCTET STRING
+    //               }
+    // }
+    byte[] encoded = privateKeyOctetString.toByteArray();
+    DerValue value = new DerInputStream(encoded).readDerValue();
+
+    if (value.tag.rawByte == (byte) 0x80) {
+      // seed
+      java.security.KeyPair keyPair = KeyUtils.deriveMLDSAKeyPairFromSeed(value.toByteArray(), parameterSet);
+      return new PEM(keyPair.getPrivate(), keyPair.getPublic());
+    } else if (value.tag.is(Tag.OctetString)) {
+      // expandedKey - the public key cannot be easily derived from the expanded private key.
+      return new PEM(generateExpandedMLDSAPrivateKey(algorithmOID, value.toByteArray()));
+    } else if (value.tag.is(Tag.Sequence)) {
+      // both
+      DerValue[] both = new DerInputStream(encoded).getSequence();
+      if (both.length != 2 || !both[0].tag.is(Tag.OctetString) || !both[1].tag.is(Tag.OctetString)) {
+        throw new InvalidKeyException("Could not decode the ML-DSA private key. Expected values in the DER encoded sequence in the following format [ OctetString | OctetString ]");
+      }
+
+      java.security.KeyPair keyPair = KeyUtils.deriveMLDSAKeyPairFromSeed(both[0].toByteArray(), parameterSet);
+
+      // RFC 9881 Section 8.1 - ensure the seed and the expanded key are consistent by comparing the complete expanded key with
+      // the expansion of the seed. Every field must match, a signature check alone would not detect a modified K value.
+      byte[] expected = getMLDSAExpandedPrivateKey(keyPair.getPrivate(), parameterSet);
+      if (expected != null) {
+        if (!MessageDigest.isEqual(expected, both[1].toByteArray())) {
+          throw new InvalidKeyException("Could not decode the ML-DSA private key. The seed and the expanded private key are not consistent.");
+        }
+      } else {
+        // The provider does not expose the expanded key derived from the seed, as of Java 25.0.5 the JDK only retains the seed.
+        // These providers support the both format, and verify the seed and expanded key are consistent when building the key.
+        try {
+          KeyFactory.getInstance(KeyType.AKP.getAlgorithm()).generatePrivate(new PKCS8EncodedKeySpec(pkcs_8));
+        } catch (InvalidKeySpecException e) {
+          throw new InvalidKeyException("Could not decode the ML-DSA private key. Unable to verify the seed and the expanded private key are consistent.", e);
+        }
+      }
+
+      return new PEM(keyPair.getPrivate(), keyPair.getPublic());
+    }
+
+    throw new InvalidKeyException("Could not decode the ML-DSA private key. Expected the private key to be encoded as a seed, an expanded key, or both.");
+  }
+
+  private byte[] getMLDSAExpandedPrivateKey(PrivateKey privateKey, String parameterSet) throws IOException, NoSuchAlgorithmException, InvalidKeyException {
+    int expectedLength = switch (parameterSet) {
+      case "ML-DSA-44" -> 2560;
+      case "ML-DSA-65" -> 4032;
+      case "ML-DSA-87" -> 4896;
+      default -> throw new InvalidKeyException("Unexpected ML-DSA parameter set [" + parameterSet + "]");
+    };
+
+    // The PKCS #8 format of the derived key depends on the provider, and on the jdk.mldsa.pkcs8.encoding security property in
+    // the JDK, which defaults to the seed format as of Java 25.0.5. Prior to Java 25.0.5 the raw key is the expanded key.
+    try {
+      byte[] raw = KeyFactory.getInstance(KeyType.AKP.getAlgorithm()).getKeySpec(privateKey, EncodedKeySpec.class).getEncoded();
+      if (raw != null && raw.length == expectedLength) {
+        return raw;
+      }
+    } catch (InvalidKeySpecException ignore) {
+      // Fall back to the PKCS #8 encoding
+    }
+
+    // Otherwise the PKCS #8 encoding must contain the expanded key, either as the expandedKey or the both format
+    DerValue[] sequence = new DerInputStream(privateKey.getEncoded()).getSequence();
+    if (sequence.length >= 3 && sequence[2].tag.is(Tag.OctetString)) {
+      byte[] encoded = sequence[2].toByteArray();
+      DerValue value = new DerInputStream(encoded).readDerValue();
+      byte[] expanded = null;
+      if (value.tag.is(Tag.OctetString)) {
+        expanded = value.toByteArray();
+      } else if (value.tag.is(Tag.Sequence)) {
+        DerValue[] both = new DerInputStream(encoded).getSequence();
+        if (both.length == 2 && both[1].tag.is(Tag.OctetString)) {
+          expanded = both[1].toByteArray();
+        }
+      }
+
+      if (expanded != null && expanded.length == expectedLength) {
+        return expanded;
+      }
+    }
+
+    // The provider only retains the seed
+    return null;
+  }
+
+  private PrivateKey generateExpandedMLDSAPrivateKey(ObjectIdentifier algorithmOID, byte[] expandedKey) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException {
+    // Build a PKCS#8 private key using the expandedKey format
+    byte[] pkcs_8 = new DerOutputStream()
+        .writeValue(new DerValue(Tag.Sequence, new DerOutputStream()
+            .writeValue(new DerValue(BigInteger.valueOf(0))) // Always version 0
+            .writeValue(new DerValue(Tag.Sequence, new DerOutputStream()
+                .writeValue(new DerValue(Tag.ObjectIdentifier, algorithmOID.value))))
+            .writeValue(new DerValue(Tag.OctetString, new DerOutputStream()
+                .writeValue(new DerValue(Tag.OctetString, expandedKey))))))
+        .toByteArray();
+
+    return KeyFactory.getInstance(KeyType.AKP.getAlgorithm()).generatePrivate(new PKCS8EncodedKeySpec(pkcs_8));
   }
 
   private PEM decode_X_509(String encodedKey) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException, InvalidKeyException {

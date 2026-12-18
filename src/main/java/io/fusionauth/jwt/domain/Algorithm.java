@@ -16,6 +16,8 @@
 
 package io.fusionauth.jwt.domain;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.util.Locale;
 
 /**
@@ -56,6 +58,27 @@ public enum Algorithm {
    * - prime521v1 / secp521r1
    */
   ES512("SHA512withECDSA"),
+
+  /**
+   * Module-Lattice-Based Digital Signature Algorithm (ML-DSA) ML-DSA-44 as defined by FIPS 204 and RFC 9964.
+   * OID: 2.16.840.1.101.3.4.3.17
+   */
+  @JsonProperty("ML-DSA-44")
+  ML_DSA_44("ML-DSA-44"),
+
+  /**
+   * Module-Lattice-Based Digital Signature Algorithm (ML-DSA) ML-DSA-65 as defined by FIPS 204 and RFC 9964.
+   * OID: 2.16.840.1.101.3.4.3.18
+   */
+  @JsonProperty("ML-DSA-65")
+  ML_DSA_65("ML-DSA-65"),
+
+  /**
+   * Module-Lattice-Based Digital Signature Algorithm (ML-DSA) ML-DSA-87 as defined by FIPS 204 and RFC 9964.
+   * OID: 2.16.840.1.101.3.4.3.19
+   */
+  @JsonProperty("ML-DSA-87")
+  ML_DSA_87("ML-DSA-87"),
 
   /**
    * HMAC using SHA-256

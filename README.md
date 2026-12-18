@@ -12,6 +12,10 @@ We are very interested in compensating anyone that can identify a security relat
      - The OpenID Connect hashing functions for `at_hash` or `c_hash` with the `Ed448` algorithm use the `SHAKE256` message digest, which is provided by the default JCA starting with Java 25.
      - When using `Ed25519` or `Ed448`, the `alg` JWT header and the JWK `alg` property will be equal to the algorithm name. The legacy `EdDSA` value has been deprecated in JOSE in favor of the fully-specified algorithm names `Ed25519` and `Ed448`. In practice this means that this library will be unable to accept a JWT using the `EdDSA` value for the `alg` in the JWT header.
        - https://www.iana.org/assignments/jose/jose.xhtml#web-signature-encryption-algorithms
+   - `ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87` (post-quantum, FIPS 204 / RFC 9964)
+     - Uses the ML-DSA implementation in the default JCA, available starting with Java 24.
+     - ML-DSA private keys may be PEM encoded using any of the `seed`, `expandedKey` or `both` formats described by RFC 9881. When the seed is available, the public key is derived from the private key.
+    - The OpenID Connect `at_hash` and `c_hash` functions support ML-DSA using SHAKE256 with a 64-byte output, returning its left-most 32 bytes as a base64url-encoded value.
  - Support for Bouncy Castle JCE or other third party providers.   
  - PEM decoding / encoding
    - Decode PEM files to PrivateKey or PublicKey
@@ -23,12 +27,14 @@ We are very interested in compensating anyone that can identify a security relat
    - Build JWK from Public Key
    - Build JWK from PEM
    - Parse public keys from a JSON Web Key
+   - ML-DSA keys use the `AKP` key type defined by RFC 9964. Building a JWK from an ML-DSA private key is not supported, because the JCA does not expose the seed that RFC 9964 requires for the `priv` parameter.
    - Retrieve JWK from JWKS endpoints
  - Helpers
    - Generate RSA Key Pairs in `2048`, `3072` or `4096` bit sizes
    - Generate RSA PSS Key Pairs in `2048`, `3072` or `4096` bit sizes
    - Generate EC Key Pairs in `256`, `384` and `521` bit sizes
    - Generate EdDSA Key Pairs for `Ed2559` and `Ed448` curves
+   - Generate ML-DSA Key Pairs for `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87`
    - Generate `x5t` and `x5t#256` values from X.509 Certificates
    - Generate JWK thumbprint using `SHA-1` or `SHA-256` 
    - Generate ideal HMAC secret lengths for `SHA-256`, `SHA-384` and `SHA-512`
@@ -41,23 +47,23 @@ We are very interested in compensating anyone that can identify a security relat
 <dependency>
   <groupId>io.fusionauth</groupId>
   <artifactId>fusionauth-jwt</artifactId>
-  <version>7.0.0</version>
+  <version>7.1.0</version>
 </dependency>
  ```
 
 ### Gradle
 ```groovy
-implementation 'io.fusionauth:fusionauth-jwt:7.0.0'
+implementation 'io.fusionauth:fusionauth-jwt:7.1.0'
 ```
 
 ### Gradle Kotlin
 ```kotlin
-implementation("io.fusionauth:fusionauth-jwt:7.0.0")
+implementation("io.fusionauth:fusionauth-jwt:7.1.0")
 ```
 
 ### Savant 
 ```groovy
-dependency(id: "io.fusionauth:fusionauth-jwt:7.0.0")
+dependency(id: "io.fusionauth:fusionauth-jwt:7.1.0")
 ```
 
 For others see [https://search.maven.org](https://search.maven.org/artifact/io.fusionauth/fusionauth-jwt/4.0.1/jar).
@@ -166,6 +172,34 @@ Signer signer = ECSigner.newSHA512Signer(new String(Files.readAllBytes(Paths.get
 ```java
 // Build an EC verifier using an EC Public Key. A verifier may also be built using the PublicKey object.
 Verifier verifier = ECVerifier.newVerifier(Paths.get("public_key.pem"));
+
+// Verify and decode the encoded string JWT to a rich object
+JWT jwt = JWT.getDecoder().decode(encodedJWT, verifier);
+
+// Assert the subject of the JWT is as expected
+assertEquals(jwt.subject, "f1e33ab3-027f-47c5-bb07-8dd8ab37a2d3");
+```
+
+#### Sign and encode a JWT using ML-DSA
+```java
+// Build an ML-DSA signer. The algorithm (ML-DSA-44, ML-DSA-65 or ML-DSA-87) is determined by the private key.
+// A signer may also be built using the PrivateKey object.
+Signer signer = MLDSASigner.newSigner(new String(Files.readAllBytes(Paths.get("ml_dsa_private_key.pem"))));
+
+// Build a new JWT with an issuer(iss), issued at(iat), subject(sub) and expiration(exp)
+JWT jwt = new JWT().setIssuer("www.acme.com")
+                   .setIssuedAt(ZonedDateTime.now(ZoneOffset.UTC))
+                   .setSubject("f1e33ab3-027f-47c5-bb07-8dd8ab37a2d3")
+                   .setExpiration(ZonedDateTime.now(ZoneOffset.UTC).plusMinutes(60));
+
+// Sign and encode the JWT to a JSON string representation
+String encodedJWT = JWT.getEncoder().encode(jwt, signer);
+```
+
+#### Verify and decode a JWT using ML-DSA
+```java
+// Build an ML-DSA verifier using an ML-DSA Public Key. A verifier may also be built using the PublicKey object.
+Verifier verifier = MLDSAVerifier.newVerifier(Paths.get("ml_dsa_public_key.pem"));
 
 // Verify and decode the encoded string JWT to a rich object
 JWT jwt = JWT.getDecoder().decode(encodedJWT, verifier);

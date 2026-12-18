@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018-2025, FusionAuth, All Rights Reserved
+ * Copyright (c) 2018-2026, FusionAuth, All Rights Reserved
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,7 +16,9 @@
 
 package io.fusionauth.pem;
 
+import io.fusionauth.BaseTest;
 import io.fusionauth.pem.domain.PEM;
+import io.fusionauth.security.KeyUtils;
 import org.testng.annotations.Test;
 
 import java.nio.file.Files;
@@ -27,6 +29,7 @@ import java.util.List;
 import static org.testng.Assert.assertEquals;
 import static org.testng.Assert.assertNotNull;
 import static org.testng.Assert.assertNull;
+import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
 /**
@@ -171,5 +174,79 @@ public class PEMDecoderTest {
       assertNotNull(pem.publicKey, message);
       assertEquals(pem.publicKey.getFormat(), "X.509", message);
     }
+  }
+
+  @Test
+  public void ml_dsa() throws Exception {
+    for (String parameterSet : Arrays.asList("44", "65", "87")) {
+      String expectedParameterSet = "ML-DSA-" + parameterSet;
+
+      // X.509 public key
+      String f = "ml_dsa_" + parameterSet + "_public_key.pem";
+      String message = "For file [" + f + "]";
+      String encodedPEM = new String(Files.readAllBytes(Paths.get("src/test/resources/" + f)));
+      assertTrue(encodedPEM.contains(PEM.X509_PUBLIC_KEY_PREFIX), message);
+
+      PEM publicPEM = PEM.decode(encodedPEM);
+      assertNull(publicPEM.privateKey, message);
+      assertNotNull(publicPEM.publicKey, message);
+      assertEquals(publicPEM.publicKey.getAlgorithm(), "ML-DSA", message);
+      assertEquals(publicPEM.publicKey.getFormat(), "X.509", message);
+      assertEquals(KeyUtils.getMLDSAParameterSet(publicPEM.publicKey), expectedParameterSet, message);
+
+      // PKCS#8 private keys, the seed and both formats contain the seed so the public key is derived
+      for (String format : Arrays.asList("seed", "both")) {
+        f = "ml_dsa_" + parameterSet + "_private_key_" + format + ".pem";
+        message = "For file [" + f + "]";
+        encodedPEM = new String(Files.readAllBytes(Paths.get("src/test/resources/" + f)));
+        assertTrue(encodedPEM.contains(PEM.PKCS_8_PRIVATE_KEY_PREFIX), message);
+
+        PEM pem = PEM.decode(encodedPEM);
+        assertNotNull(pem.privateKey, message);
+        assertEquals(pem.privateKey.getAlgorithm(), "ML-DSA", message);
+        assertEquals(pem.privateKey.getFormat(), "PKCS#8", message);
+        assertEquals(KeyUtils.getMLDSAParameterSet(pem.privateKey), expectedParameterSet, message);
+        assertNotNull(pem.publicKey, message);
+        assertEquals(pem.publicKey, publicPEM.publicKey, message);
+      }
+
+      // The expanded format does not contain the seed, and the public key is not derived
+      f = "ml_dsa_" + parameterSet + "_private_key_expanded.pem";
+      message = "For file [" + f + "]";
+      encodedPEM = new String(Files.readAllBytes(Paths.get("src/test/resources/" + f)));
+      assertTrue(encodedPEM.contains(PEM.PKCS_8_PRIVATE_KEY_PREFIX), message);
+
+      PEM pem = PEM.decode(encodedPEM);
+      assertNotNull(pem.privateKey, message);
+      assertEquals(pem.privateKey.getAlgorithm(), "ML-DSA", message);
+      assertEquals(pem.privateKey.getFormat(), "PKCS#8", message);
+      assertEquals(KeyUtils.getMLDSAParameterSet(pem.privateKey), expectedParameterSet, message);
+      assertNull(pem.publicKey, message);
+    }
+
+    // The seed and the expanded key do not match
+    assertThrows(PEMDecoderException.class, () -> PEM.decode(Paths.get("src/test/resources/ml_dsa_44_private_key_both_inconsistent.pem")));
+  }
+
+  @Test
+  public void ml_dsa_certificate() throws Exception {
+    // The BC FIPS X.509 CertificateFactory does not currently support ML-DSA, and returns a null public key.
+    if (BaseTest.FipsEnabled) {
+      return;
+    }
+
+    String f = "ml_dsa_65_certificate.pem";
+    String message = "For file [" + f + "]";
+    String encodedPEM = new String(Files.readAllBytes(Paths.get("src/test/resources/" + f)));
+    assertTrue(encodedPEM.contains(PEM.X509_CERTIFICATE_PREFIX), message);
+
+    PEM pem = PEM.decode(encodedPEM);
+    assertNull(pem.privateKey, message);
+    assertNotNull(pem.certificate, message);
+    assertEquals(pem.certificate.getType(), "X.509", message);
+    assertNotNull(pem.publicKey, message);
+    assertEquals(pem.publicKey.getAlgorithm(), "ML-DSA", message);
+    assertEquals(pem.publicKey.getFormat(), "X.509", message);
+    assertEquals(KeyUtils.getMLDSAParameterSet(pem.publicKey), "ML-DSA-65", message);
   }
 }

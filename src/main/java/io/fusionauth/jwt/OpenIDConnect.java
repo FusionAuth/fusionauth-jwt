@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2018-2025, FusionAuth, All Rights Reserved
+ * Copyright (c) 2018-2026, FusionAuth, All Rights Reserved
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -79,9 +79,16 @@ public class OpenIDConnect {
         messageDigest = getDigest("SHAKE256");
         yield 456; // 114 * 8 / 2 = 456
       }
+      case ML_DSA_44, ML_DSA_65, ML_DSA_87 -> {
+        // OpenID Connect Token Hash Algorithms 1.0 specifies a 64 byte SHAKE256 output for ML-DSA. The JCA SHAKE256 digest
+        // produces 64 bytes, and since SHAKE256 is an XOF, the left-most half is the same as a longer output truncated.
+        // - https://openid.net/specs/openid-connect-token-hash-algorithms-1_0.html
+        messageDigest = getDigest("SHAKE256");
+        yield 256; // 64 * 8 / 2 = 256
+      }
       default ->
           throw new IllegalArgumentException("You specified an unsupported algorithm. The algorithm [" + algorithm + "]"
-              + " is not supported. You must use Ed25519, Ed448, ES256, ES384, ES512,  HS256, HS384, HS512, RS256, RS384 or RS512.");
+              + " is not supported. You must use Ed25519, Ed448, ES256, ES384, ES512, HS256, HS384, HS512, ML-DSA-44, ML-DSA-65, ML-DSA-87, RS256, RS384 or RS512.");
     };
 
     byte[] digest = string.getBytes(StandardCharsets.UTF_8);

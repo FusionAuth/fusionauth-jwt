@@ -95,6 +95,8 @@ public class JSONWebKey implements Buildable<JSONWebKey> {
    * <ul>
    * <li>EC : Elliptic Curve</li>
    * <li>RSA : RSA</li>
+   * <li>OKP : Octet Key Pair (EdDSA)</li>
+   * <li>AKP : Algorithm Key Pair (ML-DSA)</li>
    * <li>oct : Octet sequence (used to represent symmetric keys)</li>
    * </ul>
    */
@@ -116,6 +118,18 @@ public class JSONWebKey implements Buildable<JSONWebKey> {
    * Base64urlUInt-encoded value.
    */
   public String p;
+
+  /**
+   * The "priv" parameter contains the private key for an AKP (Algorithm Key Pair) key as described in RFC 9964. For ML-DSA
+   * this is the 32 byte seed. It is represented as a base64url encoded value.
+   */
+  public String priv;
+
+  /**
+   * The "pub" parameter contains the public key for an AKP (Algorithm Key Pair) key as described in RFC 9964. For ML-DSA
+   * this is the public key as defined by FIPS 204. It is represented as a base64url encoded value.
+   */
+  public String pub;
 
   /**
    * The "q" parameter contains the second prime factor for the RSA private key.  It is represented as a
@@ -175,7 +189,7 @@ public class JSONWebKey implements Buildable<JSONWebKey> {
   }
 
   /**
-   * Build a public key from a JSON Web Key containing a public EC, OKP, or RSA key.
+   * Build a public key from a JSON Web Key containing a public AKP, EC, OKP, or RSA key.
    *
    * @param key a JSON web key containing a public key
    * @return a public key
@@ -231,6 +245,8 @@ public class JSONWebKey implements Buildable<JSONWebKey> {
       case "kty":
       case "n":
       case "p":
+      case "priv":
+      case "pub":
       case "q":
       case "qi":
       case "use":
@@ -262,6 +278,8 @@ public class JSONWebKey implements Buildable<JSONWebKey> {
         kty == that.kty &&
         Objects.equals(n, that.n) &&
         Objects.equals(p, that.p) &&
+        Objects.equals(priv, that.priv) &&
+        Objects.equals(pub, that.pub) &&
         Objects.equals(q, that.q) &&
         Objects.equals(qi, that.qi) &&
         Objects.equals(use, that.use) &&
@@ -279,7 +297,7 @@ public class JSONWebKey implements Buildable<JSONWebKey> {
 
   @Override
   public int hashCode() {
-    return Objects.hash(alg, crv, d, dp, dq, e, kid, kty, n, p, q, qi, use, x, x5c, x5t, x5t_256, y);
+    return Objects.hash(alg, crv, d, dp, dq, e, kid, kty, n, p, priv, pub, q, qi, use, x, x5c, x5t, x5t_256, y);
   }
 
   public String toJSON() {
