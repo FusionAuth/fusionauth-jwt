@@ -34,6 +34,7 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Base64;
 
 import static org.testng.Assert.assertEquals;
@@ -184,5 +185,23 @@ public class MLDSASignerTest extends BaseJWTTest {
   public void pem_decode_inconsistent_seed() {
     // The seed and the expanded key do not match
     expectException(PEMDecoderException.class, () -> PEM.decode(getPath("ml_dsa_44_private_key_both_inconsistent.pem")));
+  }
+
+  @Test
+  public void pem_decode_truncated_seed() throws Exception {
+    // Drop the last byte of the seed and adjust the outer lengths so that only the nested seed length is wrong. The seed
+    // indicates 32 bytes follow, but only 31 are available, the missing byte must not be filled in.
+    String pem = readFile("ml_dsa_44_private_key_seed.pem");
+    byte[] der = Base64.getMimeDecoder().decode(pem.replace(PEM.PKCS_8_PRIVATE_KEY_PREFIX, "").replace(PEM.PKCS_8_PRIVATE_KEY_SUFFIX, "").trim());
+    assertEquals(der[1], 0x34);
+    assertEquals(der[19], 0x22);
+    assertEquals(der[21], 0x20);
+
+    byte[] truncated = Arrays.copyOf(der, der.length - 1);
+    truncated[1] = 0x33;
+    truncated[19] = 0x21;
+
+    String truncatedPEM = PEM.PKCS_8_PRIVATE_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(truncated) + "\n" + PEM.PKCS_8_PRIVATE_KEY_SUFFIX;
+    expectException(PEMDecoderException.class, () -> PEM.decode(truncatedPEM));
   }
 }
