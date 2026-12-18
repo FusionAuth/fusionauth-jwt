@@ -28,23 +28,22 @@ import io.fusionauth.security.KeyUtils;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.InvalidParameterException;
 import java.security.KeyFactory;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
 import java.security.PublicKey;
-import java.security.Signature;
-import java.security.SignatureException;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.EdECPrivateKey;
 import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.spec.EncodedKeySpec;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPrivateCrtKeySpec;
@@ -377,12 +376,10 @@ public class PEMDecoder {
 
       java.security.KeyPair keyPair = KeyUtils.deriveMLDSAKeyPairFromSeed(both[0].toByteArray(), parameterSet);
 
-      // RFC 9881 Section 8.1 - ensure the seed and the expanded key are consistent. Comparing the encoded keys is not reliable
-      // because the PKCS #8 format of the derived key depends on the provider, and on the jdk.mldsa.pkcs8.encoding security
-      // property in the JDK, which defaults to the seed format as of Java 25.0.5. Instead, prove the expanded key belongs to the
-      // key pair derived from the seed by signing with the expanded key and verifying with the derived public key.
-      PrivateKey expanded = generateExpandedMLDSAPrivateKey(algorithmOID, both[1].toByteArray());
-      if (!isMLDSAKeyPairConsistent(expanded, keyPair.getPublic(), parameterSet)) {
+      // RFC 9881 Section 8.1 - ensure the seed and the expanded key are consistent by comparing the complete expanded key with
+      // the expansion of the seed. Every field must match, a signature check alone would not detect a modified K value.
+      byte[] expected = getMLDSAExpandedPrivateKey(keyPair.getPrivate(), parameterSet);
+      if (!MessageDigest.isEqual(expected, both[1].toByteArray())) {
         throw new InvalidKeyException("Could not decode the ML-DSA private key. The seed and the expanded private key are not consistent.");
       }
 
@@ -392,21 +389,46 @@ public class PEMDecoder {
     throw new InvalidKeyException("Could not decode the ML-DSA private key. Expected the private key to be encoded as a seed, an expanded key, or both.");
   }
 
-  private boolean isMLDSAKeyPairConsistent(PrivateKey privateKey, PublicKey publicKey, String parameterSet) throws NoSuchAlgorithmException, InvalidKeyException {
-    byte[] message = "ML-DSA key pair consistency check".getBytes(StandardCharsets.UTF_8);
-    try {
-      Signature signer = Signature.getInstance(parameterSet);
-      signer.initSign(privateKey);
-      signer.update(message);
-      byte[] signature = signer.sign();
+  private byte[] getMLDSAExpandedPrivateKey(PrivateKey privateKey, String parameterSet) throws IOException, NoSuchAlgorithmException, InvalidKeyException {
+    int expectedLength = switch (parameterSet) {
+      case "ML-DSA-44" -> 2560;
+      case "ML-DSA-65" -> 4032;
+      case "ML-DSA-87" -> 4896;
+      default -> throw new InvalidKeyException("Unexpected ML-DSA parameter set [" + parameterSet + "]");
+    };
 
-      Signature verifier = Signature.getInstance(parameterSet);
-      verifier.initVerify(publicKey);
-      verifier.update(message);
-      return verifier.verify(signature);
-    } catch (SignatureException e) {
-      return false;
+    // The PKCS #8 format of the derived key depends on the provider, and on the jdk.mldsa.pkcs8.encoding security property in
+    // the JDK, which defaults to the seed format as of Java 25.0.5. The raw key is always the expanded key in the JDK, so prefer it.
+    try {
+      byte[] raw = KeyFactory.getInstance(KeyType.AKP.getAlgorithm()).getKeySpec(privateKey, EncodedKeySpec.class).getEncoded();
+      if (raw != null && raw.length == expectedLength) {
+        return raw;
+      }
+    } catch (InvalidKeySpecException ignore) {
+      // Fall back to the PKCS #8 encoding
     }
+
+    // Otherwise the PKCS #8 encoding must contain the expanded key, either as the expandedKey or the both format
+    DerValue[] sequence = new DerInputStream(privateKey.getEncoded()).getSequence();
+    if (sequence.length >= 3 && sequence[2].tag.is(Tag.OctetString)) {
+      byte[] encoded = sequence[2].toByteArray();
+      DerValue value = new DerInputStream(encoded).readDerValue();
+      byte[] expanded = null;
+      if (value.tag.is(Tag.OctetString)) {
+        expanded = value.toByteArray();
+      } else if (value.tag.is(Tag.Sequence)) {
+        DerValue[] both = new DerInputStream(encoded).getSequence();
+        if (both.length == 2 && both[1].tag.is(Tag.OctetString)) {
+          expanded = both[1].toByteArray();
+        }
+      }
+
+      if (expanded != null && expanded.length == expectedLength) {
+        return expanded;
+      }
+    }
+
+    throw new InvalidKeyException("Could not decode the ML-DSA private key. Unable to obtain the expanded private key derived from the seed to verify it is consistent with the provided expanded private key.");
   }
 
   private PrivateKey generateExpandedMLDSAPrivateKey(ObjectIdentifier algorithmOID, byte[] expandedKey) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException {

@@ -204,4 +204,16 @@ public class MLDSASignerTest extends BaseJWTTest {
     String truncatedPEM = PEM.PKCS_8_PRIVATE_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(truncated) + "\n" + PEM.PKCS_8_PRIVATE_KEY_SUFFIX;
     expectException(PEMDecoderException.class, () -> PEM.decode(truncatedPEM));
   }
+
+  @Test
+  public void pem_decode_inconsistent_K() {
+    // Modify only K in the expanded key. K is only used as the source of randomness when signing, so the expanded key can still
+    // produce valid signatures, but it does not match the seed. The expanded key (ρ, K, tr, s1, s2, t0) ends the encoding.
+    String pem = readFile("ml_dsa_44_private_key_both.pem");
+    byte[] der = Base64.getMimeDecoder().decode(pem.replace(PEM.PKCS_8_PRIVATE_KEY_PREFIX, "").replace(PEM.PKCS_8_PRIVATE_KEY_SUFFIX, "").trim());
+    der[der.length - 2560 + 32] ^= 0x01;
+
+    String modifiedPEM = PEM.PKCS_8_PRIVATE_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(der) + "\n" + PEM.PKCS_8_PRIVATE_KEY_SUFFIX;
+    expectException(PEMDecoderException.class, () -> PEM.decode(modifiedPEM));
+  }
 }
