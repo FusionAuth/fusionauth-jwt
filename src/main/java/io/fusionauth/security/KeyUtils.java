@@ -27,10 +27,13 @@ import java.security.InvalidAlgorithmParameterException;
 import java.security.Key;
 import java.security.KeyFactory;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
+import java.security.Provider;
 import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.SecureRandomSpi;
 import java.security.interfaces.ECKey;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
@@ -42,7 +45,11 @@ import java.security.spec.InvalidKeySpecException;
 import java.security.spec.NamedParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static io.fusionauth.der.ObjectIdentifier.ECDSA_P256;
 import static io.fusionauth.der.ObjectIdentifier.ECDSA_P384;
@@ -57,6 +64,19 @@ import static io.fusionauth.der.ObjectIdentifier.ML_DSA_87;
  * @author Daniel DeGroff
  */
 public class KeyUtils {
+  /**
+   * The SHA-256 of the raw public key derived from the all-zero seed for each ML-DSA parameter set. The ML-DSA-44 and
+   * ML-DSA-65 public keys are the RFC 9964 Appendix A JWK examples, and the ML-DSA-87 public key is the RFC 9964 Appendix A
+   * COSE example.
+   */
+  private static final String[][] MLDSAZeroSeedPublicKeySHA256 = {
+      {"ML-DSA-44", "eb4e7302842153b0fa19e8620739ad258af4929c26dd89079a7ec7d4282208e1"},
+      {"ML-DSA-65", "085ba380ff386dd52e42349c6eb88489d6058ea541a4e3fb0dce9a3fd1f7a911"},
+      {"ML-DSA-87", "1d4a461707fc50a7ec93a9c02454778a8b82321ca460eea345e7bbfaff38a3aa"}
+  };
+
+  private static final Set<String> MLDSAVerifiedProviders = ConcurrentHashMap.newKeySet();
+
   /**
    * @param key the key
    * @return the name of the curve used by the key or null if it cannot be identified.
@@ -185,8 +205,14 @@ public class KeyUtils {
    * Derive an ML-DSA key pair from the 32 byte seed (ξ) as described by FIPS 204 Algorithm 6 ML-DSA.KeyGen_internal.
    * <p>
    * RFC 9881 recommends storing ML-DSA private keys as the seed, and RFC 9964 requires the JWK <code>priv</code> value to be
-   * the seed. The JCA does not provide a way to build a private key from a seed, so this is accomplished by providing the
-   * seed to the key pair generator as the source of randomness.
+   * the seed. The JCA does not provide a way to build a private key from a seed prior to Java 25.0.5, so this is accomplished
+   * by providing the seed to the key pair generator as the source of randomness. FIPS 204 Algorithm 1 ML-DSA.KeyGen draws
+   * exactly one 32 byte value from the random bit generator and passes it to ML-DSA.KeyGen_internal.
+   * <p>
+   * The source of randomness refuses any request other than a single 32 byte read, and the derivation fails if the provider
+   * does not read the seed. Before the key pair generator of a provider is used for the first time, it must also reproduce the
+   * public key of the all-zero seed for every parameter set. These are the RFC 9964 Appendix A example keys. Either failure
+   * means the provider is not running FIPS 204 Algorithm 1 as specified, and the key pair would not belong to the seed.
    *
    * @param seed         the 32 byte seed
    * @param parameterSet the ML-DSA parameter set, one of ML-DSA-44, ML-DSA-65 or ML-DSA-87
@@ -201,22 +227,74 @@ public class KeyUtils {
     }
 
     KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance(parameterSet);
-    keyPairGenerator.initialize(new NamedParameterSpec(parameterSet), new SecureRandom() {
-      private boolean used;
+    requireMLDSAKnownAnswers(keyPairGenerator.getProvider());
+    return generateMLDSAKeyPair(keyPairGenerator, seed, parameterSet);
+  }
 
-      public void nextBytes(byte[] bytes) {
-        // The key generation consumes exactly one 32 byte seed. If the provider asks for anything else, the generated key
-        // would not be derived from the seed, so fail rather than return the wrong key.
-        if (used || bytes.length != seed.length) {
-          throw new IllegalStateException("Unable to derive the ML-DSA key pair from the seed. The provider requested an unexpected amount of random data.");
-        }
+  /**
+   * Derive an ML-DSA key pair from the 32 byte seed (ξ) using the key pair generator of the provided provider, with the same
+   * checks as {@link #deriveMLDSAKeyPairFromSeed(byte[], String)}.
+   *
+   * @param seed         the 32 byte seed
+   * @param parameterSet the ML-DSA parameter set, one of ML-DSA-44, ML-DSA-65 or ML-DSA-87
+   * @param provider     the provider of the ML-DSA key pair generator
+   * @return the key pair
+   */
+  public static java.security.KeyPair deriveMLDSAKeyPairFromSeed(byte[] seed, String parameterSet, Provider provider) throws NoSuchAlgorithmException, InvalidAlgorithmParameterException {
+    Objects.requireNonNull(provider);
 
-        used = true;
-        System.arraycopy(seed, 0, bytes, 0, seed.length);
+    // Ensure the parameter set is expected
+    getMLDSAPublicKeyLength(parameterSet);
+
+    if (seed == null || seed.length != 32) {
+      throw new IllegalArgumentException("The provided ML-DSA seed length is unexpected. Expected [32] but found [" + (seed == null ? null : seed.length) + "]");
+    }
+
+    KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance(parameterSet, provider);
+    requireMLDSAKnownAnswers(provider);
+    return generateMLDSAKeyPair(keyPairGenerator, seed, parameterSet);
+  }
+
+  private static java.security.KeyPair generateMLDSAKeyPair(KeyPairGenerator keyPairGenerator, byte[] seed, String parameterSet) throws InvalidAlgorithmParameterException {
+    MLDSASeedRandomSpi spi = new MLDSASeedRandomSpi(seed);
+    try {
+      // The SecureRandom constructor that accepts an SPI is protected, the anonymous subclass routes every request to the SPI
+      keyPairGenerator.initialize(new NamedParameterSpec(parameterSet), new SecureRandom(spi, null) {
+      });
+
+      java.security.KeyPair keyPair = keyPairGenerator.generateKeyPair();
+      if (spi.reads != 1) {
+        throw new IllegalStateException("Unable to derive the ML-DSA key pair from the seed. Expected the provider to read the seed exactly once, but it was read [" + spi.reads + "] times.");
       }
-    });
 
-    return keyPairGenerator.generateKeyPair();
+      return keyPair;
+    } finally {
+      spi.clear();
+    }
+  }
+
+  private static void requireMLDSAKnownAnswers(Provider provider) throws NoSuchAlgorithmException, InvalidAlgorithmParameterException {
+    if (MLDSAVerifiedProviders.contains(provider.getName())) {
+      return;
+    }
+
+    for (String[] knownAnswer : MLDSAZeroSeedPublicKeySHA256) {
+      KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance(knownAnswer[0], provider);
+      PublicKey publicKey = generateMLDSAKeyPair(keyPairGenerator, new byte[32], knownAnswer[0]).getPublic();
+
+      byte[] digest;
+      try {
+        digest = MessageDigest.getInstance("SHA-256").digest(getMLDSAPublicKeyBytes(publicKey));
+      } catch (IOException e) {
+        throw new IllegalStateException("Unable to read the ML-DSA public key generated by the [" + provider.getName() + "] provider.", e);
+      }
+
+      if (!MessageDigest.isEqual(digest, HexFormat.of().parseHex(knownAnswer[1]))) {
+        throw new IllegalStateException("Unable to derive the ML-DSA key pair from the seed. The [" + provider.getName() + "] provider failed the [" + knownAnswer[0] + "] known answer test.");
+      }
+    }
+
+    MLDSAVerifiedProviders.add(provider.getName());
   }
 
   /**
@@ -422,5 +500,45 @@ public class KeyUtils {
     }
 
     throw new IllegalArgumentException();
+  }
+
+  /**
+   * Returns the seed for a single 32 byte request and refuses everything else, so that no other source of randomness can be
+   * used by the key pair generator.
+   */
+  private static final class MLDSASeedRandomSpi extends SecureRandomSpi {
+    private final byte[] seed;
+
+    private int reads;
+
+    private MLDSASeedRandomSpi(byte[] seed) {
+      this.seed = seed.clone();
+    }
+
+    @Override
+    protected byte[] engineGenerateSeed(int numBytes) {
+      throw new IllegalStateException("Unable to derive the ML-DSA key pair from the seed. The provider requested [" + numBytes + "] seed bytes.");
+    }
+
+    @Override
+    protected void engineNextBytes(byte[] bytes) {
+      // The key generation consumes exactly one 32 byte seed. If the provider asks for anything else, the generated key
+      // would not be derived from the seed, so fail rather than return the wrong key.
+      if (reads > 0 || bytes.length != seed.length) {
+        throw new IllegalStateException("Unable to derive the ML-DSA key pair from the seed. The provider requested an unexpected amount of random data.");
+      }
+
+      reads++;
+      System.arraycopy(seed, 0, bytes, 0, seed.length);
+    }
+
+    @Override
+    protected void engineSetSeed(byte[] seed) {
+      throw new IllegalStateException("Unable to derive the ML-DSA key pair from the seed. The provider attempted to reseed the source of randomness.");
+    }
+
+    private void clear() {
+      Arrays.fill(seed, (byte) 0);
+    }
   }
 }
