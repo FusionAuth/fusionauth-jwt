@@ -29,16 +29,20 @@
 - OpenIDConnect at_hash/c_hash: no hash defined for ML-DSA; left unsupported (throws).
 - module-info.java (java9) does not export io.fusionauth.jwt.ed (pre-existing); mldsa export added.
 
-## Gaps vs latte-java/jwt d74c964 (2026-12-20, probed on Java 25.0.5)
-- MLDSAVerifier: wrong-length / malformed signatures throw JWTVerifierException (JDK SignatureException), not
-  InvalidJWTSignatureException. Fork checks the FIPS 204 signature length and maps SignatureException to invalid signature.
-- JWK parse ignores priv: a priv that is not 32 bytes, or does not derive pub, is accepted (RFC 9964 says the length MUST be checked).
-- JWK build from an ML-DSA private key always throws. On 25.0.5+ the JDK encodes seed-derived and generated keys in the
-  seed form, so the seed is available from getEncoded() and priv + pub can be emitted.
-- Seed derivation SecureRandom only overrides nextBytes(byte[]); generateSeed / nextBytes(byte[], params) / setSeed would
-  fall through to real randomness, and nothing asserts the seed was read once. Fork refuses those, asserts one read, and runs a
-  per-provider zero-seed known-answer test.
-- Strictness (JDK accepts, fork rejects): SPKI BIT STRING with unused bits; NULL AlgorithmIdentifier parameters;
-  trailing data inside the private key CHOICE or after the PKCS#8 sequence; [4] context tag accepted as the expandedKey
-  OCTET STRING (Tag.is compares only the tag number).
-- Tests: no RFC 9964 Appendix A JWK vectors or RFC 9881 example keys.
+## Gaps vs latte-java/jwt d74c964 (2026-12-20, probed on Java 25.0.5) - resolved
+- Malformed / wrong-length signatures now throw InvalidJWTSignatureException (FIPS 204 length check, SignatureException
+  from verify treated as invalid).
+- JWK parse requires priv to be 32 bytes and to derive pub.
+- JWK build from an ML-DSA private key emits priv + pub when the PKCS#8 encoding carries the seed (Java 25.0.5+ default);
+  keys without the seed (every key before 25.0.5, expandedKey PEMs) still throw.
+- Seed derivation hardened: strict SecureRandomSpi, single-read assertion, once-per-provider zero-seed known answer test.
+- Strict RFC 9881 decoding for ML-DSA only: absent AlgorithmIdentifier parameters, no unused bits in the SPKI BIT STRING
+  (decoder and MLDSAVerifier), no trailing data after the CHOICE or the key, CHOICE tags compared by raw byte. Tag.is was
+  left unchanged because other key types depend on it. v2 OneAsymmetricKey publicKey is ignored.
+- RFC 9881 Appendix C (all parameter sets, certificates, C.4 both inconsistent) and RFC 9964 Appendix A.1 (44, 65, 87)
+  vectors were extracted from the RFC text and are tested. The fork's copies matched the RFC byte for byte.
+
+## Known limitations
+- RFC 9881 C.4 examples 2 and 3 (expandedKey only, inconsistent tr / t0) are accepted, by the JDK and by the fork as well.
+  Detecting them requires regenerating t from s1, s2 and A (FIPS 204 internals). A tr-inconsistent key produces signatures
+  that do not verify; a t0-inconsistent key produces signatures that do verify.

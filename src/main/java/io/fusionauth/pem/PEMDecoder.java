@@ -262,7 +262,8 @@ public class PEMDecoder {
 
   private PEM decode_PKCS_8(String encodedKey) throws NoSuchAlgorithmException, IOException, InvalidKeySpecException, InvalidKeyException, InvalidAlgorithmParameterException {
     byte[] bytes = getKeyBytes(encodedKey, PKCS_8_PRIVATE_KEY_PREFIX, PKCS_8_PRIVATE_KEY_SUFFIX);
-    DerValue[] sequence = new DerInputStream(bytes).getSequence();
+    DerInputStream pkcs_8 = new DerInputStream(bytes);
+    DerValue[] sequence = pkcs_8.getSequence();
 
     // DER Encoded PKCS#8
     // ------------------------------------------------------
@@ -283,7 +284,8 @@ public class PEMDecoder {
       throw new InvalidKeyException("Could not decode the private key. Expecting values in the DER encoded sequence in the following format [ Integer | Sequence | OctetString ] or [ Integer | Sequence | OctetString | Attributes ]");
     }
 
-    ObjectIdentifier algorithmOID = new DerInputStream(sequence[1].toByteArray()).getOID();
+    DerInputStream algorithmIdentifierStream = new DerInputStream(sequence[1].toByteArray());
+    ObjectIdentifier algorithmOID = algorithmIdentifierStream.getOID();
     KeyType type = KeyType.getKeyTypeFromOid(algorithmOID.decode());
     if (type == null) {
       throw new InvalidKeyException("Could not decode the private key. Expected an EC, ED, ML-DSA or RSA key type but found OID [" + algorithmOID.decode() + "] and was unable to match that to a supported algorithm.");
@@ -291,6 +293,7 @@ public class PEMDecoder {
 
     // ML-DSA private keys may be encoded using a seed which is not supported by all providers, decode these separately.
     if (type == KeyType.AKP) {
+      requireStrictMLDSAEncoding(pkcs_8, algorithmIdentifierStream, "private");
       return decode_ML_DSA_PKCS_8(bytes, algorithmOID, sequence[2]);
     }
 
@@ -357,20 +360,27 @@ public class PEMDecoder {
     //                 expandedKey OCTET STRING
     //               }
     // }
+    //
+    // The CHOICE alternatives differ by the complete tag byte, so compare the raw tag rather than only the tag number. The
+    // optional publicKey of a version 2 OneAsymmetricKey is ignored, the public key is always derived from the seed.
     byte[] encoded = privateKeyOctetString.toByteArray();
-    DerValue value = new DerInputStream(encoded).readDerValue();
+    DerInputStream choice = new DerInputStream(encoded);
+    DerValue value = choice.readDerValue();
+    if (choice.data.available() != 0) {
+      throw new InvalidKeyException("Could not decode the ML-DSA private key. Unexpected data found after the private key.");
+    }
 
     if (value.tag.rawByte == (byte) 0x80) {
       // seed
       java.security.KeyPair keyPair = KeyUtils.deriveMLDSAKeyPairFromSeed(value.toByteArray(), parameterSet);
       return new PEM(keyPair.getPrivate(), keyPair.getPublic());
-    } else if (value.tag.is(Tag.OctetString)) {
+    } else if (value.tag.rawByte == (byte) 0x04) {
       // expandedKey - the public key cannot be easily derived from the expanded private key.
       return new PEM(generateExpandedMLDSAPrivateKey(algorithmOID, value.toByteArray()));
-    } else if (value.tag.is(Tag.Sequence)) {
+    } else if (value.tag.rawByte == (byte) 0x30) {
       // both
       DerValue[] both = new DerInputStream(encoded).getSequence();
-      if (both.length != 2 || !both[0].tag.is(Tag.OctetString) || !both[1].tag.is(Tag.OctetString)) {
+      if (both.length != 2 || both[0].tag.rawByte != (byte) 0x04 || both[1].tag.rawByte != (byte) 0x04) {
         throw new InvalidKeyException("Could not decode the ML-DSA private key. Expected values in the DER encoded sequence in the following format [ OctetString | OctetString ]");
       }
 
@@ -458,7 +468,8 @@ public class PEMDecoder {
 
   private PEM decode_X_509(String encodedKey) throws IOException, NoSuchAlgorithmException, InvalidKeySpecException, InvalidKeyException {
     byte[] bytes = getKeyBytes(encodedKey, X509_PUBLIC_KEY_PREFIX, X509_PUBLIC_KEY_SUFFIX);
-    DerValue[] sequence = new DerInputStream(bytes).getSequence();
+    DerInputStream x509 = new DerInputStream(bytes);
+    DerValue[] sequence = x509.getSequence();
 
     // DER Encoded Public Key Format SubjectPublicKeyInfo
     // ------------------------------------------------------
@@ -485,7 +496,39 @@ public class PEMDecoder {
       throw new InvalidKeyException("Could not decode the X.509 public key. Expected at 2 values in the DER encoded sequence but found [" + sequence.length + "]");
     }
 
-    return new PEM(KeyFactory.getInstance(type.getAlgorithm()).generatePublic(new X509EncodedKeySpec(bytes)));
+    if (type == KeyType.AKP) {
+      requireStrictMLDSAEncoding(x509, der, "public");
+    }
+
+    PublicKey publicKey = KeyFactory.getInstance(type.getAlgorithm()).generatePublic(new X509EncodedKeySpec(bytes));
+    if (type == KeyType.AKP) {
+      // The JDK accepts a BIT STRING with unused bits, the public key must be whole bytes of the length for the parameter set.
+      try {
+        KeyUtils.getMLDSAPublicKeyBytes(publicKey);
+      } catch (IllegalArgumentException e) {
+        throw new InvalidKeyException("Could not decode the X.509 public key. " + e.getMessage(), e);
+      }
+    }
+
+    return new PEM(publicKey);
+  }
+
+  /**
+   * RFC 9881 Section 2 requires the parameters of the ML-DSA AlgorithmIdentifier to be absent, the JDK also accepts NULL.
+   * Additionally, ensure there is no data following the DER encoded key.
+   *
+   * @param key                 the DER encoded key, positioned after the outer sequence
+   * @param algorithmIdentifier the AlgorithmIdentifier, positioned after the algorithm OID
+   * @param keyType             the type of key, public or private, used in the exception message
+   */
+  private void requireStrictMLDSAEncoding(DerInputStream key, DerInputStream algorithmIdentifier, String keyType) throws InvalidKeyException {
+    if (algorithmIdentifier.data.available() != 0) {
+      throw new InvalidKeyException("Could not decode the ML-DSA " + keyType + " key. The parameters of the AlgorithmIdentifier must be absent.");
+    }
+
+    if (key.data.available() != 0) {
+      throw new InvalidKeyException("Could not decode the ML-DSA " + keyType + " key. Unexpected data found after the DER encoded key.");
+    }
   }
 
   private byte[] getKeyBytes(String key, String keyPrefix, String keySuffix) {

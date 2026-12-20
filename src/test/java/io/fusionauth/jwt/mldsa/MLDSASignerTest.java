@@ -16,6 +16,10 @@
 
 package io.fusionauth.jwt.mldsa;
 
+import io.fusionauth.der.DerInputStream;
+import io.fusionauth.der.DerOutputStream;
+import io.fusionauth.der.DerValue;
+import io.fusionauth.der.Tag;
 import io.fusionauth.jwt.BaseJWTTest;
 import io.fusionauth.jwt.InvalidJWTSignatureException;
 import io.fusionauth.jwt.InvalidKeyTypeException;
@@ -34,7 +38,11 @@ import io.fusionauth.security.KeyUtils;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
 
@@ -234,5 +242,139 @@ public class MLDSASignerTest extends BaseJWTTest {
 
     String modifiedPEM = PEM.PKCS_8_PRIVATE_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(der) + "\n" + PEM.PKCS_8_PRIVATE_KEY_SUFFIX;
     expectException(PEMDecoderException.class, () -> PEM.decode(modifiedPEM));
+  }
+
+  @Test
+  public void pem_decode_strict_encoding() throws Exception {
+    byte[] oid = mlDSA44OID();
+    byte[] seed = Arrays.copyOfRange(der("ml_dsa_44_private_key_seed.pem"), 22, 54);
+    byte[] publicKey = Arrays.copyOfRange(der("ml_dsa_44_public_key.pem"), 22, 22 + 1312);
+    byte[] expandedKey = expandedKey("ml_dsa_44_private_key_expanded.pem");
+
+    // Control, the helpers build valid keys
+    assertEquals(PEM.decode(pkcs8(algorithmIdentifier(oid, null), new DerValue(0x80, seed), null)).publicKey, PEM.decode(getPath("ml_dsa_44_public_key.pem")).publicKey);
+    assertEquals(PEM.decode(spki(algorithmIdentifier(oid, null), bitString(0, publicKey))).publicKey, PEM.decode(getPath("ml_dsa_44_public_key.pem")).publicKey);
+    assertNotNull(PEM.decode(pkcs8(algorithmIdentifier(oid, null), new DerValue(Tag.OctetString, expandedKey), null)).privateKey);
+
+    // RFC 9881 Section 2 - the AlgorithmIdentifier parameters must be absent, NULL is not allowed
+    byte[] nullParameters = {Tag.Null, 0x00};
+    expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(algorithmIdentifier(oid, nullParameters), new DerValue(0x80, seed), null)));
+    expectException(PEMDecoderException.class, () -> PEM.decode(spki(algorithmIdentifier(oid, nullParameters), bitString(0, publicKey))));
+
+    // The public key BIT STRING must not have unused bits
+    expectException(PEMDecoderException.class, () -> PEM.decode(spki(algorithmIdentifier(oid, null), bitString(1, publicKey))));
+
+    // No data may follow the private key CHOICE, or the DER encoded key
+    byte[] trailing = {Tag.Null, 0x00};
+    expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(algorithmIdentifier(oid, null), new DerValue(0x80, seed), trailing)));
+    expectException(PEMDecoderException.class, () -> PEM.decode(appendTrailing(pkcs8(algorithmIdentifier(oid, null), new DerValue(0x80, seed), null), trailing)));
+    expectException(PEMDecoderException.class, () -> PEM.decode(appendTrailing(spki(algorithmIdentifier(oid, null), bitString(0, publicKey)), trailing)));
+
+    // The CHOICE alternatives are identified by the complete tag byte. [4] is not an OCTET STRING, and [0] constructed is not a seed.
+    expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(algorithmIdentifier(oid, null), new DerValue(0x84, expandedKey), null)));
+    expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(algorithmIdentifier(oid, null), new DerValue(0xA0, seed), null)));
+    DerValue bothWithContextTag = new DerValue(Tag.Sequence, new DerOutputStream()
+        .writeValue(new DerValue(0x84, seed))
+        .writeValue(new DerValue(Tag.OctetString, expandedKey)));
+    expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(algorithmIdentifier(oid, null), bothWithContextTag, null)));
+  }
+
+  @Test
+  public void pem_decode_v2_public_key_ignored() throws Exception {
+    // A version 2 OneAsymmetricKey may contain the public key. It is ignored, the public key is always derived from the seed.
+    byte[] seed = Arrays.copyOfRange(der("ml_dsa_44_private_key_seed.pem"), 22, 54);
+    byte[] otherPublicKey = Arrays.copyOfRange(Base64.getMimeDecoder().decode(JWTUtils.generate_ML_DSA_44_KeyPair().publicKey.replaceAll("-----[A-Z ]+-----", "").trim()), 22, 22 + 1312);
+
+    byte[] bitString = new byte[otherPublicKey.length + 1];
+    System.arraycopy(otherPublicKey, 0, bitString, 1, otherPublicKey.length);
+    byte[] der = new DerOutputStream()
+        .writeValue(new DerValue(Tag.Sequence, new DerOutputStream()
+            .writeValue(new DerValue(BigInteger.ONE))
+            .writeValue(new DerValue(Tag.Sequence, algorithmIdentifier(mlDSA44OID(), null)))
+            .writeValue(new DerValue(Tag.OctetString, new DerOutputStream().writeValue(new DerValue(0x80, seed)).toByteArray()))
+            .writeValue(new DerValue(0x81, bitString))))
+        .toByteArray();
+
+    PEM pem = PEM.decode(PEM.PKCS_8_PRIVATE_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(der) + "\n" + PEM.PKCS_8_PRIVATE_KEY_SUFFIX);
+    assertEquals(pem.publicKey, PEM.decode(getPath("ml_dsa_44_public_key.pem")).publicKey);
+  }
+
+  @Test
+  public void verifier_unused_bits_public_key() throws Exception {
+    // A public key built by the JDK from a BIT STRING with unused bits is rejected by the verifier
+    byte[] publicKey = Arrays.copyOfRange(der("ml_dsa_44_public_key.pem"), 22, 22 + 1312);
+    byte[] spki = Base64.getMimeDecoder().decode(spki(algorithmIdentifier(mlDSA44OID(), null), bitString(1, publicKey)).replaceAll("-----[A-Z ]+-----", "").trim());
+    PublicKey key = KeyFactory.getInstance("ML-DSA").generatePublic(new X509EncodedKeySpec(spki));
+    expectException(InvalidKeyTypeException.class, () -> MLDSAVerifier.newVerifier(key));
+  }
+
+  private byte[] algorithmIdentifier(byte[] oid, byte[] parameters) throws Exception {
+    DerOutputStream os = new DerOutputStream().writeValue(new DerValue(Tag.ObjectIdentifier, oid));
+    byte[] encoded = os.toByteArray();
+    if (parameters == null) {
+      return encoded;
+    }
+
+    byte[] result = Arrays.copyOf(encoded, encoded.length + parameters.length);
+    System.arraycopy(parameters, 0, result, encoded.length, parameters.length);
+    return result;
+  }
+
+  private String appendTrailing(String pem, byte[] trailing) {
+    boolean isPrivate = pem.startsWith(PEM.PKCS_8_PRIVATE_KEY_PREFIX);
+    String prefix = isPrivate ? PEM.PKCS_8_PRIVATE_KEY_PREFIX : PEM.X509_PUBLIC_KEY_PREFIX;
+    String suffix = isPrivate ? PEM.PKCS_8_PRIVATE_KEY_SUFFIX : PEM.X509_PUBLIC_KEY_SUFFIX;
+    byte[] der = Base64.getMimeDecoder().decode(pem.replace(prefix, "").replace(suffix, "").trim());
+    byte[] result = Arrays.copyOf(der, der.length + trailing.length);
+    System.arraycopy(trailing, 0, result, der.length, trailing.length);
+    return prefix + "\n" + Base64.getMimeEncoder().encodeToString(result) + "\n" + suffix;
+  }
+
+  private byte[] bitString(int unusedBits, byte[] value) {
+    byte[] bitString = new byte[value.length + 1];
+    bitString[0] = (byte) unusedBits;
+    System.arraycopy(value, 0, bitString, 1, value.length);
+    return bitString;
+  }
+
+  private byte[] der(String file) {
+    return Base64.getMimeDecoder().decode(readFile(file).replaceAll("-----[A-Z ]+-----", "").trim());
+  }
+
+  private byte[] expandedKey(String file) throws Exception {
+    // The expandedKey format PKCS#8 key ends with the expanded key OCTET STRING
+    DerValue[] sequence = new DerInputStream(der(file)).getSequence();
+    return new DerInputStream(sequence[2].toByteArray()).readDerValue().toByteArray();
+  }
+
+  private byte[] mlDSA44OID() throws Exception {
+    DerValue[] sequence = new DerInputStream(der("ml_dsa_44_public_key.pem")).getSequence();
+    return new DerInputStream(sequence[0].toByteArray()).getOID().value;
+  }
+
+  private String pkcs8(byte[] algorithmIdentifier, DerValue privateKey, byte[] trailing) throws Exception {
+    byte[] choice = new DerOutputStream().writeValue(privateKey).toByteArray();
+    if (trailing != null) {
+      byte[] withTrailing = Arrays.copyOf(choice, choice.length + trailing.length);
+      System.arraycopy(trailing, 0, withTrailing, choice.length, trailing.length);
+      choice = withTrailing;
+    }
+
+    byte[] der = new DerOutputStream()
+        .writeValue(new DerValue(Tag.Sequence, new DerOutputStream()
+            .writeValue(new DerValue(BigInteger.ZERO))
+            .writeValue(new DerValue(Tag.Sequence, algorithmIdentifier))
+            .writeValue(new DerValue(Tag.OctetString, choice))))
+        .toByteArray();
+    return PEM.PKCS_8_PRIVATE_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(der) + "\n" + PEM.PKCS_8_PRIVATE_KEY_SUFFIX;
+  }
+
+  private String spki(byte[] algorithmIdentifier, byte[] bitString) throws Exception {
+    byte[] der = new DerOutputStream()
+        .writeValue(new DerValue(Tag.Sequence, new DerOutputStream()
+            .writeValue(new DerValue(Tag.Sequence, algorithmIdentifier))
+            .writeValue(new DerValue(Tag.BitString, bitString))))
+        .toByteArray();
+    return PEM.X509_PUBLIC_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(der) + "\n" + PEM.X509_PUBLIC_KEY_SUFFIX;
   }
 }
