@@ -142,13 +142,26 @@ public class MLDSAVerifier implements Verifier {
     Objects.requireNonNull(message);
     Objects.requireNonNull(signature);
 
+    // An ML-DSA signature has a fixed length for each parameter set, anything else is not a valid signature.
+    if (signature.length != KeyUtils.getMLDSASignatureLength(algorithm.getName())) {
+      throw new InvalidJWTSignatureException();
+    }
+
     try {
       // RFC 9964 requires the context to be the empty string, this is the default for the JCA.
       Signature verifier = Signature.getInstance(algorithm.getName());
       verifier.initVerify(publicKey);
       verifier.update(message);
 
-      if (!verifier.verify(signature)) {
+      boolean verified;
+      try {
+        verified = verifier.verify(signature);
+      } catch (SignatureException e) {
+        // The provider signals a malformed signature, such as an invalid hint encoding, using an exception
+        verified = false;
+      }
+
+      if (!verified) {
         throw new InvalidJWTSignatureException();
       }
     } catch (InvalidKeyException | NoSuchAlgorithmException | SignatureException e) {

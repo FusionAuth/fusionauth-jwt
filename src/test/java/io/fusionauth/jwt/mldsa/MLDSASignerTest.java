@@ -30,6 +30,7 @@ import io.fusionauth.jwt.ec.ECSigner;
 import io.fusionauth.jwt.ec.ECVerifier;
 import io.fusionauth.pem.PEMDecoderException;
 import io.fusionauth.pem.domain.PEM;
+import io.fusionauth.security.KeyUtils;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
@@ -118,6 +119,24 @@ public class MLDSASignerTest extends BaseJWTTest {
     if (!FipsEnabled) {
       actual = JWT.getDecoder().decode(encodedJWT, MLDSAVerifier.newVerifier(getPath("ml_dsa_65_certificate.pem")));
       assertEquals(actual.subject, "openssl");
+    }
+  }
+
+  @Test(dataProvider = "parameterSets")
+  public void verify_malformed_signature(String parameterSet, Algorithm algorithm) {
+    String encodedJWT = JWT.getEncoder().encode(new JWT().setSubject("123"), MLDSASigner.newSigner(readFile("ml_dsa_" + parameterSet + "_private_key_seed.pem")));
+    Verifier verifier = MLDSAVerifier.newVerifier(getPath("ml_dsa_" + parameterSet + "_public_key.pem"));
+    String[] parts = encodedJWT.split("\\.");
+    byte[] signature = Base64.getUrlDecoder().decode(parts[2]);
+    assertEquals(signature.length, KeyUtils.getMLDSASignatureLength(algorithm.getName()));
+
+    // A signature of the wrong length, or one the provider cannot parse, is an invalid signature. An empty signature is
+    // handled by the decoder as an unsecured JWT.
+    byte[] corrupted = signature.clone();
+    corrupted[corrupted.length - 1] ^= (byte) 0xFF; // The trailing bytes encode the hints
+    for (byte[] bad : new byte[][]{new byte[1], Arrays.copyOf(signature, signature.length - 1), Arrays.copyOf(signature, signature.length + 1), corrupted}) {
+      String malformed = parts[0] + "." + parts[1] + "." + Base64.getUrlEncoder().withoutPadding().encodeToString(bad);
+      expectException(InvalidJWTSignatureException.class, () -> JWT.getDecoder().decode(malformed, verifier));
     }
   }
 

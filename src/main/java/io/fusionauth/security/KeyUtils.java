@@ -290,6 +290,21 @@ public class KeyUtils {
   }
 
   /**
+   * @param parameterSet the ML-DSA parameter set, one of ML-DSA-44, ML-DSA-65 or ML-DSA-87
+   * @return the length in bytes of a signature for the provided parameter set as defined by FIPS 204 Table 2.
+   */
+  public static int getMLDSASignatureLength(String parameterSet) {
+    return switch (parameterSet) {
+      case "ML-DSA-44" -> 2420;
+      case "ML-DSA-65" -> 3309;
+      case "ML-DSA-87" -> 4627;
+      case null, default ->
+          throw new IllegalArgumentException("You specified an unsupported ML-DSA parameter set. The parameter set [" + parameterSet + "]"
+              + " is not supported. You must use ML-DSA-44, ML-DSA-65 or ML-DSA-87.");
+    };
+  }
+
+  /**
    * @param key the key
    * @return true if the provided key is an ML-DSA key.
    */
