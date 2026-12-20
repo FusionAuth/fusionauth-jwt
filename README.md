@@ -27,7 +27,7 @@ We are very interested in compensating anyone that can identify a security relat
    - Build JWK from Public Key
    - Build JWK from PEM
    - Parse public keys from a JSON Web Key
-   - ML-DSA keys use the `AKP` key type defined by RFC 9964. Building a JWK from an ML-DSA private key is not supported, because the JCA does not expose the seed that RFC 9964 requires for the `priv` parameter.
+   - ML-DSA keys use the `AKP` key type defined by RFC 9964. RFC 9964 requires the `priv` parameter to be the private key seed, so a JWK can only be built from an ML-DSA private key whose PKCS#8 encoding contains the seed. The JDK encodes ML-DSA private keys with the seed by default as of Java 25.0.5, prior versions do not include the seed. A `priv` parameter must derive the `pub` parameter when parsed.
    - Retrieve JWK from JWKS endpoints
  - Helpers
    - Generate RSA Key Pairs in `2048`, `3072` or `4096` bit sizes

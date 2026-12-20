@@ -26,9 +26,11 @@ import io.fusionauth.jwt.mldsa.MLDSASigner;
 import io.fusionauth.jwt.mldsa.MLDSAVerifier;
 import io.fusionauth.jwt.json.Mapper;
 import io.fusionauth.pem.domain.PEM;
+import io.fusionauth.security.KeyUtils;
 import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
+import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.util.Arrays;
 import java.util.Base64;
@@ -166,11 +168,62 @@ public class MLDSAJSONWebKeyTest extends BaseJWTTest {
     return Arrays.copyOfRange(der, der.length - 32, der.length);
   }
 
+  @Test(dataProvider = "parameterSets")
+  @SuppressWarnings("unchecked")
+  public void build_private_key(String parameterSet, Algorithm algorithm, int publicKeyLength, String thumbprint) throws Exception {
+    PublicKey publicKey = PEM.decode(getPath("ml_dsa_" + parameterSet + "_public_key.pem")).publicKey;
+    String expectedPub = JSONWebKey.build(publicKey).pub;
+    String expectedPriv = Base64.getUrlEncoder().withoutPadding().encodeToString(seed(parameterSet));
+
+    for (String format : new String[]{"seed", "both"}) {
+      PrivateKey privateKey = PEM.decode(getPath("ml_dsa_" + parameterSet + "_private_key_" + format + ".pem")).privateKey;
+
+      // RFC 9964 requires the priv to be the seed. Prior to Java 25.0.5 the JDK always encodes the private key without the seed.
+      if (KeyUtils.getMLDSASeed(privateKey) == null) {
+        expectException(JSONWebKeyBuilderException.class, () -> JSONWebKey.build(privateKey));
+        continue;
+      }
+
+      JSONWebKey key = JSONWebKey.build(privateKey);
+      assertEquals(key.kty, KeyType.AKP, format);
+      assertEquals(key.alg, algorithm, format);
+      assertEquals(key.use, "sig", format);
+      assertEquals(key.priv, expectedPriv, format);
+      assertEquals(key.pub, expectedPub, format);
+      assertTrue(new JSONWebKeyParser().containsPrivateKeyParams(key), format);
+
+      // Same result when building from the PEM
+      assertEquals(JSONWebKey.build(readFile("ml_dsa_" + parameterSet + "_private_key_" + format + ".pem")), key, format);
+
+      // JSON round trip, and parse back to the public key which also verifies the priv derives the pub
+      Map<String, Object> json = Mapper.deserialize(key.toJSON().getBytes(), Map.class);
+      assertEquals(json.get("priv"), expectedPriv, format);
+      JSONWebKey deserialized = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
+      assertEquals(deserialized, key, format);
+      assertEquals(JSONWebKey.parse(deserialized), publicKey, format);
+
+      // The thumbprint only uses the public members
+      assertEquals(JWTUtils.generateJWS_kid_S256(key), thumbprint, format);
+    }
+
+    // The expanded format does not contain the seed, and the seed cannot be recovered from the expanded key
+    expectException(JSONWebKeyBuilderException.class, () -> JSONWebKey.build(readFile("ml_dsa_" + parameterSet + "_private_key_expanded.pem")));
+  }
+
   @Test
-  public void private_key_not_supported() {
-    // RFC 9964 requires the priv to be the seed which is not available from a JCA private key
-    expectException(JSONWebKeyBuilderException.class, () -> JSONWebKey.build(PEM.decode(getPath("ml_dsa_44_private_key_seed.pem")).privateKey));
-    expectException(JSONWebKeyBuilderException.class, () -> JSONWebKey.build(readFile("ml_dsa_44_private_key_expanded.pem")));
+  public void build_generated_private_key() throws Exception {
+    io.fusionauth.jwt.domain.KeyPair keyPair = JWTUtils.generate_ML_DSA_65_KeyPair();
+    PrivateKey privateKey = PEM.decode(keyPair.privateKey).privateKey;
+    if (KeyUtils.getMLDSASeed(privateKey) == null) {
+      // Prior to Java 25.0.5 the JDK always encodes the private key without the seed
+      expectException(JSONWebKeyBuilderException.class, () -> JSONWebKey.build(privateKey));
+      return;
+    }
+
+    JSONWebKey key = JSONWebKey.build(privateKey);
+    assertEquals(key.alg, Algorithm.ML_DSA_65);
+    assertEquals(key.pub, JSONWebKey.build(keyPair.publicKey).pub);
+    assertEquals(Base64.getUrlDecoder().decode(key.priv).length, 32);
   }
 
   @Test

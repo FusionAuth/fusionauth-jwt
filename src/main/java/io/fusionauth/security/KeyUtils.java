@@ -251,6 +251,57 @@ public class KeyUtils {
   }
 
   /**
+   * Return the 32 byte seed (ξ) of an ML-DSA private key when the PKCS #8 encoding of the private key contains it.
+   * <p>
+   * RFC 9881 Section 6 defines three formats for the private key. The seed and both formats contain the seed, the
+   * expandedKey format does not, and the seed cannot be recovered from the expanded key. The format used by the JDK depends on
+   * the jdk.mldsa.pkcs8.encoding security property, which defaults to the seed format as of Java 25.0.5. Prior to Java
+   * 25.0.5 the JDK only uses the expandedKey format.
+   *
+   * @param privateKey the ML-DSA private key
+   * @return the seed, or null if the encoded private key does not contain the seed.
+   */
+  public static byte[] getMLDSASeed(PrivateKey privateKey) throws IOException {
+    if (getMLDSAParameterSet(privateKey) == null) {
+      throw new IllegalArgumentException("Expected an ML-DSA private key but found [" + privateKey.getAlgorithm() + "]");
+    }
+
+    byte[] encoded = privateKey.getEncoded();
+    if (encoded == null) {
+      return null;
+    }
+
+    // PrivateKeyInfo ::= SEQUENCE { version Version, algorithm AlgorithmIdentifier, privateKey OCTET STRING }
+    DerValue[] sequence = new DerInputStream(encoded).getSequence();
+    if (sequence.length < 3 || !sequence[2].tag.is(Tag.OctetString)) {
+      throw new IOException("Could not read the ML-DSA private key. Expected values in the DER encoded sequence in the following format [ Integer | Sequence | OctetString ]");
+    }
+
+    // ML-DSA-PrivateKey ::= CHOICE { seed [0] OCTET STRING, expandedKey OCTET STRING, both SEQUENCE { seed, expandedKey } }
+    byte[] choice = sequence[2].toByteArray();
+    DerValue value = new DerInputStream(choice).readDerValue();
+    byte[] seed;
+    if (value.tag.rawByte == (byte) 0x80) {
+      seed = value.toByteArray();
+    } else if (value.tag.rawByte == (byte) 0x30) {
+      DerValue[] both = new DerInputStream(choice).getSequence();
+      if (both.length != 2 || both[0].tag.rawByte != (byte) 0x04) {
+        throw new IOException("Could not read the ML-DSA private key. Expected values in the DER encoded sequence in the following format [ OctetString | OctetString ]");
+      }
+      seed = both[0].toByteArray();
+    } else {
+      // expandedKey
+      return null;
+    }
+
+    if (seed.length != 32) {
+      throw new IOException("Could not read the ML-DSA private key. Expected a [32] byte seed but found [" + seed.length + "] bytes.");
+    }
+
+    return seed;
+  }
+
+  /**
    * Return the raw ML-DSA public key as defined by FIPS 204 from an X.509 encoded ML-DSA public key.
    *
    * @param publicKey the ML-DSA public key

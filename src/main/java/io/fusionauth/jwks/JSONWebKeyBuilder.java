@@ -41,6 +41,7 @@ import java.security.interfaces.EdECPrivateKey;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.Objects;
@@ -83,14 +84,11 @@ public class JSONWebKeyBuilder {
     JSONWebKey key = new JSONWebKey();
 
     key.kty = getKeyType(privateKey);
+    key.use = "sig";
     if (key.kty == KeyType.AKP) {
-      // RFC 9964 requires the priv parameter to be the 32 byte seed. The JCA ML-DSA private key only exposes the expanded
-      // private key, so the seed is not available.
-      throw new JSONWebKeyBuilderException("Building a JSON Web Key from an ML-DSA private key is not supported. RFC 9964 requires the [priv] "
-          + "parameter to contain the private key seed which is not available from the private key. Build the JSON Web Key from the public key instead.");
+      return buildMLDSA(key, privateKey);
     }
 
-    key.use = "sig";
     if (privateKey instanceof RSAPrivateKey rsaPrivateKey) {
       key.n = base64EncodeUint(rsaPrivateKey.getModulus());
       key.d = base64EncodeUint(rsaPrivateKey.getPrivateExponent());
@@ -155,6 +153,40 @@ public class JSONWebKeyBuilder {
     } catch (Exception e) {
       throw new JSONWebKeyBuilderException("Unable to read the Object Identifier of the public key.", e);
     }
+  }
+
+  private JSONWebKey buildMLDSA(JSONWebKey key, PrivateKey privateKey) {
+    // RFC 9964 Section 4 requires the priv parameter to be the 32 byte seed. A private key encoded using the RFC 9881
+    // expandedKey format does not contain the seed, and the seed cannot be recovered from the expanded key.
+    String parameterSet;
+    byte[] seed;
+    try {
+      parameterSet = KeyUtils.getMLDSAParameterSet(privateKey);
+      seed = KeyUtils.getMLDSASeed(privateKey);
+    } catch (Exception e) {
+      throw new JSONWebKeyBuilderException("Unable to read the private key from the DER encoded ML-DSA key.", e);
+    }
+
+    if (seed == null) {
+      throw new JSONWebKeyBuilderException("Unable to build a JSON Web Key from the ML-DSA private key. RFC 9964 requires the [priv] "
+          + "parameter to contain the private key seed, and the private key is encoded without the seed. Prior to Java 25.0.5, ML-DSA private keys "
+          + "are always encoded without the seed. Build the JSON Web Key from the public key instead.");
+    }
+
+    try {
+      PublicKey publicKey = KeyUtils.deriveMLDSAKeyPairFromSeed(seed, parameterSet).getPublic();
+
+      // The alg is required for an AKP key per RFC 9964
+      key.alg = Algorithm.fromName(parameterSet);
+      key.priv = Base64.getUrlEncoder().withoutPadding().encodeToString(seed);
+      key.pub = Base64.getUrlEncoder().withoutPadding().encodeToString(KeyUtils.getMLDSAPublicKeyBytes(publicKey));
+    } catch (Exception e) {
+      throw new JSONWebKeyBuilderException("Unable to derive the public key from the ML-DSA private key seed.", e);
+    } finally {
+      Arrays.fill(seed, (byte) 0);
+    }
+
+    return key;
   }
 
   /**
