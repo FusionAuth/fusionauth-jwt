@@ -26,6 +26,7 @@ import io.fusionauth.security.KeyUtils;
 import java.math.BigInteger;
 import java.security.AlgorithmParameters;
 import java.security.KeyFactory;
+import java.security.MessageDigest;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.interfaces.ECPublicKey;
@@ -136,6 +137,11 @@ public class JSONWebKeyParser {
 
         PublicKey publicKey = KeyUtils.buildMLDSAPublicKey(publicKeyBytes, key.alg.getName());
 
+        // RFC 9964 Section 4 and 7.3 - the priv is the 32 byte seed and the length must be checked. It must also derive the pub.
+        if (key.priv != null) {
+          verifyAKPSeed(key, publicKeyBytes);
+        }
+
         // If the x5c is non-null, verify the public key
         if (key.x5c != null && !key.x5c.isEmpty()) {
           verifyX5cAKP(key, publicKeyBytes);
@@ -217,6 +223,22 @@ public class JSONWebKeyParser {
     //noinspection SuspiciousNameCombination
     if (!point.getAffineY().equals(expectedYCoordinate)) {
       throw new JSONWebKeyParserException("Expected a y coordinate value of [" + expectedYCoordinate + "] but found [" + point.getAffineY() + "].  The certificate found in [x5c] does not match the [y] coordinate property.");
+    }
+  }
+
+  private void verifyAKPSeed(JSONWebKey key, byte[] expectedPublicKey) throws Exception {
+    byte[] seed = Base64.getUrlDecoder().decode(key.priv);
+    try {
+      if (seed.length != 32) {
+        throw new JSONWebKeyParserException("Expected the [priv] parameter to contain the [32] byte seed for [" + key.alg.getName() + "] but found [" + seed.length + "] bytes.");
+      }
+
+      PublicKey derived = KeyUtils.deriveMLDSAKeyPairFromSeed(seed, key.alg.getName()).getPublic();
+      if (!MessageDigest.isEqual(KeyUtils.getMLDSAPublicKeyBytes(derived), expectedPublicKey)) {
+        throw new JSONWebKeyParserException("The [priv] parameter does not match the [pub] parameter of the AKP JSON Web key.");
+      }
+    } finally {
+      Arrays.fill(seed, (byte) 0);
     }
   }
 

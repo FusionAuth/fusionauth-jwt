@@ -30,6 +30,7 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 
 import java.security.PublicKey;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Map;
 
@@ -135,6 +136,34 @@ public class MLDSAJSONWebKeyTest extends BaseJWTTest {
     JSONWebKey withPriv = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
     withPriv.priv = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     assertTrue(new JSONWebKeyParser().containsPrivateKeyParams(withPriv));
+
+    // The priv is a valid seed, but it does not derive the pub
+    expectException(JSONWebKeyParserException.class, () -> JSONWebKey.parse(withPriv));
+
+    // The priv must be the 32 byte seed
+    JSONWebKey shortPriv = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
+    shortPriv.priv = Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(seed("44"), 31));
+    expectException(JSONWebKeyParserException.class, () -> JSONWebKey.parse(shortPriv));
+
+    JSONWebKey longPriv = Mapper.deserialize(key.toJSON().getBytes(), JSONWebKey.class);
+    longPriv.priv = Base64.getUrlEncoder().withoutPadding().encodeToString(Arrays.copyOf(seed("44"), 33));
+    expectException(JSONWebKeyParserException.class, () -> JSONWebKey.parse(longPriv));
+  }
+
+  @Test(dataProvider = "parameterSets")
+  public void parse_with_priv(String parameterSet, Algorithm algorithm, int publicKeyLength, String thumbprint) {
+    // A priv that derives the pub is accepted
+    PublicKey publicKey = PEM.decode(getPath("ml_dsa_" + parameterSet + "_public_key.pem")).publicKey;
+    JSONWebKey key = JSONWebKey.build(publicKey);
+    key.priv = Base64.getUrlEncoder().withoutPadding().encodeToString(seed(parameterSet));
+    assertEquals(JSONWebKey.parse(key), publicKey);
+  }
+
+  private byte[] seed(String parameterSet) {
+    // The seed is the last 32 bytes of the RFC 9881 seed format PKCS#8 key
+    String pem = readFile("ml_dsa_" + parameterSet + "_private_key_seed.pem");
+    byte[] der = Base64.getMimeDecoder().decode(pem.replace(PEM.PKCS_8_PRIVATE_KEY_PREFIX, "").replace(PEM.PKCS_8_PRIVATE_KEY_SUFFIX, "").trim());
+    return Arrays.copyOfRange(der, der.length - 32, der.length);
   }
 
   @Test
