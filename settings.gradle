@@ -1,31 +1,15 @@
 pluginManagement {
   repositories {
-    // The JReleaser plugin is only published to the Gradle Plugin Portal, which CodeArtifact doesn't proxy
+    // The JReleaser plugin is only published to the Gradle Plugin Portal
     gradlePluginPortal()
   }
 }
 
-// This repository is public, and its GitHub Actions run on GitHub-hosted runners without AWS access, so there the build
-// resolves dependencies from Maven Central directly. Everywhere else it resolves from CodeArtifact, through the same token
-// fetcher as the other converted libraries. -PmavenCentral forces Maven Central.
-def useMavenCentral = providers.gradleProperty("mavenCentral").isPresent() ||
-    (System.getenv("GITHUB_ACTIONS") == "true" && !System.getenv("CODEARTIFACT_AUTH_TOKEN"))
-
-if (!useMavenCentral) {
-  apply from: "gradle/codeArtifactTokenFetcher.groovy"
-}
-
+// This library is public, so it builds from public repositories only (no AWS access needed), like testng-markdown-formatter
 dependencyResolutionManagement {
   repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
   repositories {
-    if (useMavenCentral) {
-      mavenCentral()
-    } else {
-      maven {
-        url = gradle.codeArtifactMavenCentralUrl
-        gradle.codeArtifactCredentials(it)
-      }
-    }
+    mavenCentral()
     mavenLocal {
       mavenContent {
         snapshotsOnly()

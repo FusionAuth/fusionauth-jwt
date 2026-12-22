@@ -317,12 +317,12 @@ gradle build                  # compiles, runs the tests twice (JCA and BC FIPS 
 gradle publishToMavenLocal    # installs <version>-SNAPSHOT into ~/.m2
 ```
 
-Inside FusionAuth, dependencies resolve from CodeArtifact. Without AWS access, add `-PmavenCentral` to resolve from Maven Central instead
-(GitHub Actions does this automatically).
-
 ### Releasing
 
-Bump the version in `VERSION`, then release to Maven Central with JReleaser. Set `centralUsername` and `centralPassword` (a Central
+Bump the version in `VERSION` and commit it, then push a tag equal to it (for example `7.0.1`). The publish workflow
+releases that version to Maven Central with JReleaser.
+
+To release by hand instead, set `centralUsername` and `centralPassword` (a Central
 Portal user token), `signing.gnupg.keyName` and, unless the key is unlocked in gpg-agent, `signing.gnupg.passphrase` in your own
 `~/.gradle/gradle.properties`, then run:
 

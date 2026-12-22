@@ -22,8 +22,7 @@ jobs:
       - name: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Installs Java and Gradle from mise.toml. GitHub-hosted runners have no CodeArtifact access, so settings.gradle resolves
-      # dependencies from Maven Central here.
+      # Installs Java and Gradle from mise.toml
       - name: setup mise
         uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
 

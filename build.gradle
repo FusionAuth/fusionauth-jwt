@@ -112,11 +112,11 @@ tasks.withType(Javadoc).configureEach {
   options.addStringOption("Xdoclint:none", "-quiet")
 }
 
-// This public library is released to Maven Central with JReleaser, like testng-markdown-formatter (from a developer's machine).
+// This public library is released to Maven Central with JReleaser. Pushing a tag equal to VERSION runs the publish workflow
+// (.github/workflows/publish.yaml), which does the same as releasing by hand:
 //
-// To release: bump VERSION, then set centralUsername and centralPassword (a Central Portal user token), signing.gnupg.keyName and,
-// unless the key is unlocked in gpg-agent, signing.gnupg.passphrase in your own ~/.gradle/gradle.properties -- never in this repo --
-// and run:
+// set centralUsername and centralPassword (a Central Portal user token), signing.gnupg.keyName and, unless the key is unlocked in
+// gpg-agent, signing.gnupg.passphrase in your own ~/.gradle/gradle.properties -- never in this repo -- and run
 //
 //   gradle clean publish jreleaserDeploy -Prelease
 //
@@ -189,8 +189,8 @@ jreleaser {
   }
 
   // Artifacts are signed with the local gpg command. The key is personal config: set signing.gnupg.keyName and
-  // signing.gnupg.passphrase in ~/.gradle/gradle.properties (never in this repo). When unset, JReleaser falls back to
-  // JRELEASER_GPG_KEYNAME and JRELEASER_GPG_PASSPHRASE.
+  // signing.gnupg.passphrase in ~/.gradle/gradle.properties (never in this repo; the publish workflow writes them in CI). When unset,
+  // JReleaser falls back to JRELEASER_GPG_KEYNAME and JRELEASER_GPG_PASSPHRASE.
   signing {
     active = "ALWAYS"
     armored = true
