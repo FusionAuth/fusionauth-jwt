@@ -1,16 +1,17 @@
 plugins {
   id "java-library"
   id "maven-publish"
-  id "signing"
+  alias(libs.plugins.jreleaser)
 }
 
 group = "io.fusionauth"
-version = "7.0.0"
+// Append -SNAPSHOT to version unless we are releasing
+def release = providers.gradleProperty("release").isPresent()
+version = file("VERSION").text.trim() + (release ? "" : "-SNAPSHOT")
 
 java {
-  toolchain {
-    languageVersion = JavaLanguageVersion.of(25)
-  }
+  // No toolchain, so the JDK that mise.toml pins (the one running Gradle) compiles the code
+  sourceCompatibility = JavaVersion.VERSION_25
   withSourcesJar()
   withJavadocJar()
 }
@@ -25,21 +26,82 @@ dependencies {
   testImplementation libs.bc.fips
   testImplementation libs.slf4j.nop
   testImplementation libs.testng
+  testRuntimeOnly libs.testng.markdown.formatter
 }
 
-// The tests run twice, like the Savant test target did: against the JCA providers (`test`) and against BC FIPS (`testFips`).
-tasks.named("test") {
-  useTestNG()
-  systemProperty "test.fips", "false"
+// The JPMS module descriptor (module io.fusionauth) lives in src/main/java9 and goes into the jar as
+// META-INF/versions/9/module-info.class of a multi-release jar, the layout the Maven build produced with moditect.
+def compileModuleInfo = tasks.register("compileModuleInfo", JavaCompile) {
+  description = "Compiles src/main/java9/module-info.java for Java 9 against the main classes"
+  group = "build"
+  source = fileTree("src/main/java9") { include "module-info.java" }
+  destinationDirectory = layout.buildDirectory.dir("classes/java9/main")
+  classpath = files()
+  def mainClasses = sourceSets.main.output.classesDirs
+  def modulePath = configurations.compileClasspath
+  inputs.files(mainClasses)
+  options.release = 9
+  options.encoding = "UTF-8"
+  def moduleVersion = version.toString()
+  options.compilerArgumentProviders.add({
+    ["--module-path", modulePath.asPath,
+     // The Maven build (moditect) recorded the module version as well: io.fusionauth@<version>
+     "--module-version", moduleVersion,
+     "--patch-module", "io.fusionauth=${mainClasses.asPath}",
+     // The main classes are compiled for Java 25; only the descriptor is Java 9. Newer JDKs warn that release 9 is obsolete.
+     "-Xlint:-options,-classfile"]
+  } as CommandLineArgumentProvider)
 }
+
+tasks.named("jar") {
+  into("META-INF/versions/9") {
+    from(compileModuleInfo) {
+      include "module-info.class"
+    }
+  }
+  manifest {
+    attributes("Multi-Release": "true")
+  }
+}
+
+// In CI only, print TestNG progress (a percentage every 5%) from testng-markdown-formatter's reporter
+def ciProgress = System.getenv("CI") == "true"
+
+// The tests run twice, like the Savant test target did: against the JCA providers (`test`) and against BC FIPS (`testFips`).
+def configureTests = { boolean fips ->
+  return {
+    useTestNG {
+      // Writes test_report.md to build/reports/tests/<task> for the GitHub Actions job summary
+      listeners << "io.fusionauth.util.testng.reporters.JavaTestNGMarkdownReporter"
+      if (ciProgress) {
+        listeners << "io.fusionauth.util.testng.reporters.JavaTestNGProgressReporter"
+      }
+    }
+    systemProperty "test.fips", fips.toString()
+    if (ciProgress) {
+      // Gradle captures test output; let only the progress lines through
+      def progressLogger = logger
+      addTestOutputListener({ descriptor, event ->
+        if (event.message ==~ /(?s)\d+% - .*/) {
+          progressLogger.lifecycle(event.message.trim())
+        }
+      } as TestOutputListener)
+    }
+    // The markdown reporter appends to an existing report, so start each run with a clean one
+    doFirst {
+      delete layout.buildDirectory.file("reports/tests/${name}/test_report.md")
+    }
+  }
+}
+
+tasks.named("test", configureTests(false))
 
 tasks.register("testFips", Test) {
   description = "Runs the tests with -Dtest.fips=true"
   group = "verification"
   testClassesDirs = sourceSets.test.output.classesDirs
   classpath = sourceSets.test.runtimeClasspath
-  useTestNG()
-  systemProperty "test.fips", "true"
+  configure(configureTests(true))
 }
 
 tasks.named("check") {
@@ -50,31 +112,115 @@ tasks.withType(Javadoc).configureEach {
   options.addStringOption("Xdoclint:none", "-quiet")
 }
 
-// This library is released to Maven Central by the Maven build (pom.xml), so there is deliberately no remote publishing
-// repository here: CodeArtifact is only used to resolve dependencies (see settings.gradle).
+// This public library is released to Maven Central with JReleaser, like testng-markdown-formatter (from a developer's machine).
+//
+// To release: bump VERSION, then set centralUsername and centralPassword (a Central Portal user token), signing.gnupg.keyName and,
+// unless the key is unlocked in gpg-agent, signing.gnupg.passphrase in your own ~/.gradle/gradle.properties -- never in this repo --
+// and run:
+//
+//   gradle clean publish jreleaserDeploy -Prelease
+//
+// `publish` stages the artifacts in build/staging-deploy; `jreleaserDeploy` signs and uploads them to the Central Portal. A release
+// on Central is permanent. To upload without publishing, so you can publish from the Central Portal (Deployments), set
+// JRELEASER_MAVENCENTRAL_STAGE=UPLOAD.
 publishing {
   publications {
     mavenJava(MavenPublication) {
       from components.java
       pom {
+        // Maven Central requires name, description, url, license, developers and scm
+        name = "FusionAuth JWT"
+        description = "A Java library for signing, verifying and building JSON Web Tokens"
+        url = "https://github.com/FusionAuth/fusionauth-jwt"
         licenses {
           license {
-            name = "ApacheV2_0"
+            name = "Apache-2.0"
             url = "https://www.apache.org/licenses/LICENSE-2.0"
+            distribution = "repo"
           }
+        }
+        developers {
+          developer {
+            name = "Brian Pontarelli"
+            email = "brian@fusionauth.io"
+            organization = "FusionAuth"
+            organizationUrl = "https://fusionauth.io"
+          }
+          developer {
+            name = "Daniel DeGroff"
+            email = "daniel@fusionauth.io"
+            organization = "FusionAuth"
+            organizationUrl = "https://fusionauth.io"
+          }
+        }
+        scm {
+          connection = "scm:git:ssh://github.com:fusionauth/fusionauth-jwt"
+          url = "https://github.com/fusionauth/fusionauth-jwt"
+        }
+      }
+    }
+  }
+  repositories {
+    maven {
+      // JReleaser picks the artifacts up from here
+      name = "staging"
+      url = layout.buildDirectory.dir("staging-deploy")
+    }
+  }
+}
+
+tasks.named("publishMavenJavaPublicationToStagingRepository") {
+  doFirst {
+    delete layout.buildDirectory.dir("staging-deploy")
+  }
+}
+
+jreleaser {
+  gitRootSearch = true
+
+  project {
+    description = "A Java library for signing, verifying and building JSON Web Tokens"
+    inceptionYear = "2016"
+    authors = ["FusionAuth"]
+    license = "Apache-2.0"
+    links {
+      homepage = "https://github.com/FusionAuth/fusionauth-jwt"
+    }
+  }
+
+  // Artifacts are signed with the local gpg command. The key is personal config: set signing.gnupg.keyName and
+  // signing.gnupg.passphrase in ~/.gradle/gradle.properties (never in this repo). When unset, JReleaser falls back to
+  // JRELEASER_GPG_KEYNAME and JRELEASER_GPG_PASSPHRASE.
+  signing {
+    active = "ALWAYS"
+    armored = true
+    mode = "COMMAND"
+    passphrase = providers.gradleProperty("signing.gnupg.passphrase").orNull
+    command {
+      keyName = providers.gradleProperty("signing.gnupg.keyName").orNull
+    }
+  }
+
+  deploy {
+    maven {
+      mavenCentral {
+        sonatype {
+          active = "ALWAYS"
+          // From ~/.gradle/gradle.properties; when unset, JReleaser falls back to JRELEASER_MAVENCENTRAL_USERNAME and _TOKEN
+          username = providers.gradleProperty("centralUsername").orNull
+          password = providers.gradleProperty("centralPassword").orNull
+          url = "https://central.sonatype.com/api/v1/publisher"
+          stagingRepository("build/staging-deploy")
+          applyMavenCentralRules = true
         }
       }
     }
   }
 }
 
-// Published artifacts must be signed with a local gpg key. The key name is personal config: set
-// signing.gnupg.keyName=<fingerprint> in ~/.gradle/gradle.properties (never in this repo) and unlock the key in gpg-agent first.
-// Signing is only required for a remote publish (none is configured here); build, test and publishToMavenLocal work without a key.
-signing {
-  setRequired { gradle.taskGraph.allTasks.any { it instanceof PublishToMavenRepository } }
-  if (project.hasProperty("signing.gnupg.keyName")) {
-    useGpgCmd()
+// Only release builds can be staged and deployed. Fail before anything runs rather than after the build and tests.
+gradle.taskGraph.whenReady { graph ->
+  if (!release && graph.allTasks.any { it instanceof PublishToMavenRepository || it.name == "jreleaserDeploy" }) {
+    throw new GradleException("Publishing requires -Prelease. Use publishToMavenLocal for a local ${version} build.")
   }
-  sign publishing.publications.mavenJava
 }
