@@ -308,27 +308,27 @@ String json = jwk.toJSON();
 ```
 
 ## Building
- 
-### Maven
- ```bash
- $ mvn install
- ```
 
-### Savant
+The build uses Gradle, with Gradle and Java provided by [Mise](https://mise.jdx.dev) (`mise.toml`):
 
 ```bash
-$ sb int
+mise install
+gradle build                  # compiles, runs the tests twice (JCA and BC FIPS providers) and builds the jars
+gradle publishToMavenLocal    # installs <version>-SNAPSHOT into ~/.m2
 ```
 
-**Note:** If you do not yet have Savant build tool installed, use the following instructions.
+### Releasing
+
+Bump the version in `VERSION` and commit it, then push a tag equal to it (for example `7.0.1`). The publish workflow
+releases that version to Maven Central with JReleaser.
+
+To release by hand instead, set `centralUsername` and `centralPassword` (a Central
+Portal user token), `signing.gnupg.keyName` and, unless the key is unlocked in gpg-agent, `signing.gnupg.passphrase` in your own
+`~/.gradle/gradle.properties`, then run:
 
 ```bash
-mkdir ~/savant
-cd ~/savant
-wget http://savant.inversoft.org/org/savantbuild/savant-core/2.0.2/savant-2.0.2.tar.gz
-tar xvfz savant-2.0.2.tar.gz
-ln -s ./savant-2.0.2 current
-export PATH=$PATH:~/savant/current/bin/
+gradle clean publish jreleaserDeploy -Prelease
 ```
 
-For more information, checkout [savantbuild.org](http://savantbuild.org/).
+A release on Central is permanent. To upload without publishing, so you can publish it from the Central Portal (Deployments), run it
+with `JRELEASER_MAVENCENTRAL_STAGE=UPLOAD`.

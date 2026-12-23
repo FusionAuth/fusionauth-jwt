@@ -1,0 +1,21 @@
+pluginManagement {
+  repositories {
+    // The JReleaser plugin is only published to the Gradle Plugin Portal
+    gradlePluginPortal()
+  }
+}
+
+// This library is public, so it builds from public repositories only (no AWS access needed), like testng-markdown-formatter
+dependencyResolutionManagement {
+  repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+  repositories {
+    mavenCentral()
+    mavenLocal {
+      mavenContent {
+        snapshotsOnly()
+      }
+    }
+  }
+}
+
+rootProject.name = "fusionauth-jwt"

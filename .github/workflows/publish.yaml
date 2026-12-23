@@ -1,0 +1,92 @@
+name: publish
+
+# Pushing a tag publishes that version of fusionauth-jwt to Maven Central with JReleaser. The tag must equal the contents of VERSION.
+
+on:
+  push:
+    tags:
+      - '**'
+
+permissions:
+  # Exchanged for AWS credentials (OIDC) to read the platform/maven secret
+  id-token: write
+  contents: read
+
+# One publish per tag at a time; never cancel a publish that has started
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish to Maven Central
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: /usr/bin/bash -l -e -o pipefail {0}
+    steps:
+      - name: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The build publishes the version in the VERSION file, so a tag that doesn't match it would publish the wrong version
+      - name: check tag matches VERSION
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${VERSION}" != "${GITHUB_REF_NAME}" ]]; then
+            echo "::error::Tag [${GITHUB_REF_NAME}] does not match VERSION [${VERSION}]"
+            exit 1
+          fi
+
+      - name: set aws credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::752443094709:role/gha-fusionauth-jwt
+          role-session-name: aws-auth-action
+          aws-region: us-west-2
+
+      # PRIV_KEY_B64, PRIV_KEY_PASSWORD, CENTRAL_USERNAME and CENTRAL_PASSWORD
+      - name: get secret
+        run: |
+          while IFS=$'\t' read -r key value; do
+            echo "::add-mask::${value}"
+            echo "${key}=${value}" >> $GITHUB_ENV
+          done < <(aws secretsmanager get-secret-value \
+            --region us-west-2 \
+            --secret-id platform/maven \
+            --query SecretString \
+            --output text | \
+            jq -r 'to_entries[] | [.key, .value] | @tsv')
+
+      - name: import gpg key
+        run: |
+          echo "${PRIV_KEY_B64}" | base64 -d > /tmp/key.asc
+          echo "${PRIV_KEY_PASSWORD}" | gpg --batch --yes --passphrase-fd 0 --import /tmp/key.asc
+          rm /tmp/key.asc
+
+      # The same Gradle properties a developer sets in ~/.gradle/gradle.properties to release by hand
+      - name: configure gradle signing and central portal credentials
+        run: |
+          GRADLE_HOME_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "${GRADLE_HOME_DIR}"
+          umask 077
+          cat << EOF >> "${GRADLE_HOME_DIR}/gradle.properties"
+          signing.gnupg.keyName=FusionAuth Platform Team
+          signing.gnupg.passphrase=${PRIV_KEY_PASSWORD}
+          centralUsername=${CENTRAL_USERNAME}
+          centralPassword=${CENTRAL_PASSWORD}
+          EOF
+
+      - name: setup mise
+        uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
+
+      - name: build, test and publish
+        run: |
+          gradle --version
+          gradle clean build publish jreleaserDeploy -Prelease
+
+      - name: capture jreleaser output
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure() # always run even if the previous step fails
+        with:
+          name: jreleaser
+          path: build/jreleaser/
