@@ -21,8 +21,10 @@
   public key for ML-DSA certs (tests skip cert checks in FIPS mode).
 - The Java 25.0.5+ "both" fallback relies on the provider validating seed / expanded key consistency when it parses the both
   format. The SUN provider does; a provider that accepted both without checking would not be caught.
-- Savant fails to start under Java 25 ("Unsupported class file major version 69"); run it with Java 21, e.g.
-  mise exec java@21 -- sb test. Savant tests with ~/dev/java/current25 (25.0.3), Maven with the mise Java (25.0.5).
+- The build is Gradle (merged from main), using the mise Java (25.0.5). Before the merge the Savant build tested with 25.0.3
+  and Maven with 25.0.5; both JDKs passed. Behavior that differs by JDK (seed encoding) is exercised on whichever JDK runs.
+- Performance tests: `gradle test -Pperformance` / `gradle testFips -Pperformance`. BaseTest.beforeSuite is alwaysRun so the
+  FIPS provider is installed when tests are filtered by group (previously the FIPS performance run measured SUN).
 - Seed derivation assumes the provider draws exactly one 32 byte value from SecureRandom. Guarded by a SecureRandomSpi that
   refuses anything else (generateSeed, setSeed, other lengths, a second read), a check that the seed was read once, and a
   once-per-provider known answer test of the all-zero seed public keys (RFC 9964 Appendix A, verified on 25.0.3 / 25.0.5).
