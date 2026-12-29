@@ -23,6 +23,7 @@ import io.fusionauth.der.ObjectIdentifier;
 import io.fusionauth.der.Tag;
 
 import java.io.IOException;
+import java.security.AsymmetricKey;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.Key;
 import java.security.KeyFactory;
@@ -298,21 +299,44 @@ public class KeyUtils {
   }
 
   /**
-   * Return the ML-DSA parameter set of the provided key by reading the Object Identifier from the encoded key.
+   * Return the ML-DSA parameter set of the provided key. The parameter set reported by the provider is used when available,
+   * otherwise the Object Identifier is read from the encoded key.
    *
    * @param key the key
-   * @return the parameter set name such as ML-DSA-44, ML-DSA-65 or ML-DSA-87, or null if the key is not an ML-DSA key.
+   * @return the parameter set name such as ML-DSA-44, ML-DSA-65 or ML-DSA-87, or null if the key is not an ML-DSA key or the
+   *     parameter set cannot be determined.
    */
   public static String getMLDSAParameterSet(Key key) throws IOException {
     if (!isMLDSAKey(key)) {
       return null;
     }
 
+    // A key that cannot be exported, such as one held by an HSM, may not have an encoded form, but may report the parameter set
+    if (key instanceof AsymmetricKey asymmetricKey && asymmetricKey.getParams() instanceof NamedParameterSpec spec) {
+      String parameterSet = switch (spec.getName()) {
+        case "ML-DSA-44", "ML-DSA-65", "ML-DSA-87" -> spec.getName();
+        default -> null;
+      };
+
+      if (parameterSet != null) {
+        return parameterSet;
+      }
+    }
+
+    byte[] encoded = key.getEncoded();
+    if (encoded == null) {
+      return null;
+    }
+
     // SubjectPublicKeyInfo ::= SEQUENCE { algorithm AlgorithmIdentifier, subjectPublicKey BIT STRING }
     // PrivateKeyInfo       ::= SEQUENCE { version Version, algorithm AlgorithmIdentifier, privateKey OCTET STRING }
-    DerValue[] sequence = new DerInputStream(key.getEncoded()).getSequence();
-    DerValue algorithmIdentifier = key instanceof PrivateKey ? sequence[1] : sequence[0];
-    return getMLDSAParameterSetFromOID(algorithmIdentifier.getOID().decode());
+    DerValue[] sequence = new DerInputStream(encoded).getSequence();
+    int index = key instanceof PrivateKey ? 1 : 0;
+    if (sequence.length <= index || !sequence[index].tag.is(Tag.Sequence)) {
+      return null;
+    }
+
+    return getMLDSAParameterSetFromOID(sequence[index].getOID().decode());
   }
 
   /**
@@ -391,8 +415,13 @@ public class KeyUtils {
       throw new IllegalArgumentException("Expected an ML-DSA public key but found [" + publicKey.getAlgorithm() + "]");
     }
 
+    byte[] encoded = publicKey.getEncoded();
+    if (encoded == null) {
+      throw new IllegalArgumentException("The provided ML-DSA public key does not support encoding.");
+    }
+
     // The BIT STRING value is prefixed by a single byte indicating the number of unused bits, this will always be 0.
-    byte[] bitString = new DerInputStream(publicKey.getEncoded()).getSequence()[1].toByteArray();
+    byte[] bitString = new DerInputStream(encoded).getSequence()[1].toByteArray();
     byte[] publicKeyBytes = Arrays.copyOfRange(bitString, 1, bitString.length);
 
     int expectedLength = getMLDSAPublicKeyLength(parameterSet);

@@ -40,8 +40,12 @@ import org.testng.annotations.Test;
 
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.security.AsymmetricKey;
 import java.security.KeyFactory;
+import java.security.PrivateKey;
 import java.security.PublicKey;
+import java.security.spec.AlgorithmParameterSpec;
+import java.security.spec.NamedParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
@@ -313,6 +317,22 @@ public class MLDSASignerTest extends BaseJWTTest {
     expectException(InvalidKeyTypeException.class, () -> MLDSAVerifier.newVerifier(key));
   }
 
+  @Test
+  public void non_extractable_keys() throws Exception {
+    // A key that cannot be exported, such as one held by an HSM, has no encoded form but reports its parameter set. The signer
+    // and verifier use the reported parameter set, and a key that reports neither is rejected rather than failing unexpectedly.
+    for (Algorithm algorithm : new Algorithm[]{Algorithm.ML_DSA_44, Algorithm.ML_DSA_65, Algorithm.ML_DSA_87}) {
+      NamedParameterSpec spec = new NamedParameterSpec(algorithm.getName());
+      assertEquals(KeyUtils.getMLDSAParameterSet(new NonExtractablePrivateKey(spec)), algorithm.getName());
+      assertEquals(MLDSASigner.newSigner(new NonExtractablePrivateKey(spec)).getAlgorithm(), algorithm);
+      assertTrue(MLDSAVerifier.newVerifier(new NonExtractablePublicKey(spec)).canVerify(algorithm));
+    }
+
+    assertNull(KeyUtils.getMLDSAParameterSet(new NonExtractablePrivateKey(null)));
+    expectException(InvalidKeyTypeException.class, () -> MLDSASigner.newSigner(new NonExtractablePrivateKey(null)));
+    expectException(InvalidKeyTypeException.class, () -> MLDSAVerifier.newVerifier(new NonExtractablePublicKey(null)));
+  }
+
   private byte[] algorithmIdentifier(byte[] oid, byte[] parameters) throws Exception {
     DerOutputStream os = new DerOutputStream().writeValue(new DerValue(Tag.ObjectIdentifier, oid));
     byte[] encoded = os.toByteArray();
@@ -381,5 +401,61 @@ public class MLDSASignerTest extends BaseJWTTest {
             .writeValue(new DerValue(Tag.BitString, bitString))))
         .toByteArray();
     return PEM.X509_PUBLIC_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(der) + "\n" + PEM.X509_PUBLIC_KEY_SUFFIX;
+  }
+
+  private static class NonExtractablePrivateKey implements PrivateKey, AsymmetricKey {
+    private final NamedParameterSpec spec;
+
+    private NonExtractablePrivateKey(NamedParameterSpec spec) {
+      this.spec = spec;
+    }
+
+    @Override
+    public String getAlgorithm() {
+      return "ML-DSA";
+    }
+
+    @Override
+    public byte[] getEncoded() {
+      return null;
+    }
+
+    @Override
+    public String getFormat() {
+      return null;
+    }
+
+    @Override
+    public AlgorithmParameterSpec getParams() {
+      return spec;
+    }
+  }
+
+  private static class NonExtractablePublicKey implements PublicKey, AsymmetricKey {
+    private final NamedParameterSpec spec;
+
+    private NonExtractablePublicKey(NamedParameterSpec spec) {
+      this.spec = spec;
+    }
+
+    @Override
+    public String getAlgorithm() {
+      return "ML-DSA";
+    }
+
+    @Override
+    public byte[] getEncoded() {
+      return null;
+    }
+
+    @Override
+    public String getFormat() {
+      return null;
+    }
+
+    @Override
+    public AlgorithmParameterSpec getParams() {
+      return spec;
+    }
   }
 }

@@ -129,10 +129,13 @@ public class MLDSAVerifier implements Verifier {
     }
 
     // The JDK accepts a BIT STRING with unused bits, the public key must be whole bytes of the length for the parameter set.
-    try {
-      KeyUtils.getMLDSAPublicKeyBytes(publicKey);
-    } catch (IOException | IllegalArgumentException e) {
-      throw new InvalidKeyTypeException("The ML-DSA public key is not encoded correctly. " + e.getMessage());
+    // A key without an encoded form, such as one held by an HSM, cannot be checked.
+    if (publicKey.getEncoded() != null) {
+      try {
+        KeyUtils.getMLDSAPublicKeyBytes(publicKey);
+      } catch (IOException | IllegalArgumentException e) {
+        throw new InvalidKeyTypeException("The ML-DSA public key is not encoded correctly. " + e.getMessage());
+      }
     }
 
     return algorithm;
