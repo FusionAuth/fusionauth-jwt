@@ -1,5 +1,18 @@
 FusionAuth JWT Changes
 
+Changes in 7.1.0
+ * Add support for ML-DSA (FIPS 204) using the `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` algorithms as defined by RFC 9964.
+   * New `MLDSASigner` and `MLDSAVerifier` in the `io.fusionauth.jwt.mldsa` package.
+   * PEM decoding supports the RFC 9881 `seed`, `expandedKey` and `both` private key formats.
+   * JSON Web Keys support the `AKP` key type with the `pub` and `priv` parameters, including the JWK thumbprint.
+   * Add `JWTUtils.generate_ML_DSA_44_KeyPair()`, `generate_ML_DSA_65_KeyPair()` and `generate_ML_DSA_87_KeyPair()`.
+   * An AKP JSON Web Key `priv` must be the 32 byte seed and must derive the `pub`. A JSON Web Key can be built from an ML-DSA
+     private key when the private key is encoded with the seed, which is the JDK default as of Java 25.0.5.
+   * The public key is derived from the seed using the provider's ML-DSA key pair generator, which must read the seed exactly
+     once and reproduce the RFC 9964 example public keys before it is used.
+   * ML-DSA keys are decoded strictly as defined by RFC 9881: AlgorithmIdentifier parameters must be absent, the public key
+     must not have unused bits, and no data may follow the private key or the encoded key.
+
 Changes in 7.0.1
  * Fix Bug where JSON Web Key parsing fails the whole set on an unknown kty
 

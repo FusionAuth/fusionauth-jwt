@@ -29,7 +29,7 @@ import java.util.Base64;
 import static org.testng.Assert.assertEquals;
 
 /**
- * Note that the higher invocationCount parameters are helpful to indentify incorrect assumptions in key parsing.
+ * Note that the higher invocationCount parameters are helpful to identify incorrect assumptions in key parsing.
  * <p>
  * Key lengths can differ, and when encoding larger integers in DER encode sequences, or parsing them in and out of
  * JWK formats, we want to be certain we are not making incorrect assumptions. During development, you may wish to
@@ -41,7 +41,7 @@ import static org.testng.Assert.assertEquals;
  *
  * @author Daniel DeGroff
  */
-public class KeyUtilsTests {
+public class KeyUtilsTest {
   @DataProvider(name = "ecKeyLengths")
   public Object[][] ecKeyLengths() {
     return new Object[][]{
@@ -58,6 +58,26 @@ public class KeyUtilsTests {
         {"RSA", 3072, 3072, 3072},
         {"RSA", 4096, 4096, 4096}
     };
+  }
+
+  @DataProvider(name = "mldsaKeyLengths")
+  public Object[][] mldsaKeyLengths() {
+    // The length in bits of the raw public key for the parameter set, 1312, 1952 and 2592 bytes
+    return new Object[][]{
+        {"ML-DSA-44", 10496},
+        {"ML-DSA-65", 15616},
+        {"ML-DSA-87", 20736}
+    };
+  }
+
+  @Test(dataProvider = "mldsaKeyLengths")
+  public void mldsa_getKeyLength(String parameterSet, int expected) throws Exception {
+    KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance(parameterSet);
+    KeyPair keyPair = keyPairGenerator.generateKeyPair();
+
+    // The length is determined by the parameter set, so the public and private key report the same value
+    assertEquals(KeyUtils.getKeyLength(keyPair.getPublic()), expected);
+    assertEquals(KeyUtils.getKeyLength(keyPair.getPrivate()), expected);
   }
 
   @Test
@@ -126,13 +146,13 @@ public class KeyUtilsTests {
     KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("Ed25519");
     KeyPair keyPair = keyPairGenerator.generateKeyPair();
 
-    assertEquals(KeyUtils.getKeyLength(keyPair.getPrivate()), 32);
-    assertEquals(KeyUtils.getKeyLength(keyPair.getPublic()), 32);
+    assertEquals(KeyUtils.getKeyLength(keyPair.getPrivate()), 256);
+    assertEquals(KeyUtils.getKeyLength(keyPair.getPublic()), 256);
 
     io.fusionauth.jwt.domain.KeyPair keyPair2 = JWTUtils.generate_ed25519_EdDSAKeyPair();
     PEM pem = PEM.decode(keyPair2.privateKey);
-    assertEquals(KeyUtils.getKeyLength(pem.privateKey), 32);
-    assertEquals(KeyUtils.getKeyLength(pem.publicKey), 32);
+    assertEquals(KeyUtils.getKeyLength(pem.privateKey), 256);
+    assertEquals(KeyUtils.getKeyLength(pem.publicKey), 256);
   }
 
   @Test
@@ -140,12 +160,12 @@ public class KeyUtilsTests {
     KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance("Ed448");
     KeyPair keyPair = keyPairGenerator.generateKeyPair();
 
-    assertEquals(KeyUtils.getKeyLength(keyPair.getPrivate()), 57);
-    assertEquals(KeyUtils.getKeyLength(keyPair.getPublic()), 57);
+    assertEquals(KeyUtils.getKeyLength(keyPair.getPrivate()), 456);
+    assertEquals(KeyUtils.getKeyLength(keyPair.getPublic()), 456);
 
     io.fusionauth.jwt.domain.KeyPair keyPair2 = JWTUtils.generate_ed448_EdDSAKeyPair();
     PEM pem = PEM.decode(keyPair2.privateKey);
-    assertEquals(KeyUtils.getKeyLength(pem.privateKey), 57);
-    assertEquals(KeyUtils.getKeyLength(pem.publicKey), 57);
+    assertEquals(KeyUtils.getKeyLength(pem.privateKey), 456);
+    assertEquals(KeyUtils.getKeyLength(pem.publicKey), 456);
   }
 }

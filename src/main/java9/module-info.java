@@ -7,6 +7,7 @@ module io.fusionauth {
 	exports io.fusionauth.der;
 	exports io.fusionauth.jwt.domain;
 	exports io.fusionauth.jwt.ec;
+	exports io.fusionauth.jwt.mldsa;
 	exports io.fusionauth.jwt.rsa;
 	exports io.fusionauth.jwt;
 	exports io.fusionauth.pem;

@@ -47,11 +47,19 @@ public class OpenIdConnectTest extends BaseTest {
     // SHAKE256 is provided by the default JCA since Java 25
     assertEquals(at_hash("dNZX1hEZ9wBCzNL40Upu646bdzQA", Algorithm.Ed448), "ACuRpk9jl5IEa3yqpBCNNOCpBEI7qjud6mc80cs6vWX2fcqpsk8RozYBKTUuSS6SqJhw302xFZeM");
 
+    assertEquals(at_hash("dNZX1hEZ9wBCzNL40Upu646bdzQA", Algorithm.ML_DSA_44), "ACuRpk9jl5IEa3yqpBCNNOCpBEI7qjud6mc80cs6vWU");
+    assertEquals(at_hash("dNZX1hEZ9wBCzNL40Upu646bdzQA", Algorithm.ML_DSA_65), "ACuRpk9jl5IEa3yqpBCNNOCpBEI7qjud6mc80cs6vWU");
+    assertEquals(at_hash("dNZX1hEZ9wBCzNL40Upu646bdzQA", Algorithm.ML_DSA_87), "ACuRpk9jl5IEa3yqpBCNNOCpBEI7qjud6mc80cs6vWU");
+
     // Controls
     assertEquals(at_hash("1940a308-d492-3660-a9f8-46723cc582e9", Algorithm.RS256), "JrZY9MtYVEIIJUx-DDBmww");
     assertEquals(at_hash("jHkWEdUXMU1BwAsC4vtUsZwnNvTIxEl0z9K3vx5KF0Y", Algorithm.RS256), "77QmUPtjPfzWtF2AnpK9RQ");
     // https://bitbucket.org/openid/connect/issues/1125
     assertEquals(at_hash("YmJiZTAwYmYtMzgyOC00NzhkLTkyOTItNjJjNDM3MGYzOWIy9sFhvH8K_x8UIHj1osisS57f5DduL", Algorithm.Ed448), "sB_U72jyb0WgtX8TsVoqJnm6CD295W9gfSDRxkilB3LAL7REi9JYutRW_s1yE4lD8cOfMZf83gi4");
+    // https://openid.net/specs/openid-connect-token-hash-algorithms-1_0.html#section-3
+    assertEquals(at_hash("YmJiZTAwYmYtMzgyOC00NzhkLTkyOTItNjJjNDM3MGYzOWIy9sFhvH8K_x8UIHj1osisS57f5DduL", Algorithm.ML_DSA_44), "sB_U72jyb0WgtX8TsVoqJnm6CD295W9gfSDRxkilB3I");
+    assertEquals(at_hash("YmJiZTAwYmYtMzgyOC00NzhkLTkyOTItNjJjNDM3MGYzOWIy9sFhvH8K_x8UIHj1osisS57f5DduL", Algorithm.ML_DSA_65), "sB_U72jyb0WgtX8TsVoqJnm6CD295W9gfSDRxkilB3I");
+    assertEquals(at_hash("YmJiZTAwYmYtMzgyOC00NzhkLTkyOTItNjJjNDM3MGYzOWIy9sFhvH8K_x8UIHj1osisS57f5DduL", Algorithm.ML_DSA_87), "sB_U72jyb0WgtX8TsVoqJnm6CD295W9gfSDRxkilB3I");
   }
 
   @Test
@@ -72,6 +80,10 @@ public class OpenIdConnectTest extends BaseTest {
 
     // SHAKE256 is provided by the default JCA since Java 25
     assertEquals(c_hash("dNZX1hEZ9wBCzNL40Upu646bdzQA", Algorithm.Ed448), "ACuRpk9jl5IEa3yqpBCNNOCpBEI7qjud6mc80cs6vWX2fcqpsk8RozYBKTUuSS6SqJhw302xFZeM");
+
+    assertEquals(c_hash("dNZX1hEZ9wBCzNL40Upu646bdzQA", Algorithm.ML_DSA_44), "ACuRpk9jl5IEa3yqpBCNNOCpBEI7qjud6mc80cs6vWU");
+    assertEquals(c_hash("dNZX1hEZ9wBCzNL40Upu646bdzQA", Algorithm.ML_DSA_65), "ACuRpk9jl5IEa3yqpBCNNOCpBEI7qjud6mc80cs6vWU");
+    assertEquals(c_hash("dNZX1hEZ9wBCzNL40Upu646bdzQA", Algorithm.ML_DSA_87), "ACuRpk9jl5IEa3yqpBCNNOCpBEI7qjud6mc80cs6vWU");
 
     // Controls
     assertEquals(c_hash("16fd899f-5f0c-3114-875e-2547b629cd05", Algorithm.HS256), "S5UOXRNNyYsI6Z0G3xxdpw");

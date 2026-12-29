@@ -38,7 +38,8 @@ public abstract class BaseTest {
 
   public List<HttpServer> httpServers = new ArrayList<>();
 
-  @BeforeSuite
+  // Always run, so that the security provider is configured when the tests are filtered by group, e.g. the performance tests
+  @BeforeSuite(alwaysRun = true)
   public void beforeSuite() {
     FipsEnabled = Boolean.getBoolean("test.fips");
     if (FipsEnabled) {

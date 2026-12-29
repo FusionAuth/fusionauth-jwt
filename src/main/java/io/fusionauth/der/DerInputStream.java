@@ -107,7 +107,12 @@ public class DerInputStream {
     }
   }
 
-  private byte[] copyBytes(int l) {
+  private byte[] copyBytes(int l) throws DerDecodingException {
+    // Reject a length that exceeds the remaining input, otherwise the missing bytes would be silently filled in
+    if (l < 0 || l > data.available()) {
+      throw new DerDecodingException("A DER encoded value indicates it is [" + l + "] bytes long, but only [" + data.available() + "] are available to read in the input stream.");
+    }
+
     byte[] seq = new byte[l];
     for (int i = 0; i < l; i++) {
       seq[i] = (byte) data.read();
@@ -130,6 +135,11 @@ public class DerInputStream {
       // Account for the length of the tag and length in bytes
       // - Tag is always one byte, the length is variable
       int adjustment = Math.abs(stream.available() - avail);
+
+      // Reject a length that exceeds the remaining bytes in the sequence, otherwise the missing bytes would be silently filled in
+      if (length < 0 || length > stream.available()) {
+        throw new DerDecodingException("A DER encoded value in the sequence indicates it is [" + length + "] bytes long, but only [" + stream.available() + "] are available to read.");
+      }
 
       byte[] buf = new byte[length];
       for (int i = 0; i < length; i++) {
@@ -167,6 +177,10 @@ public class DerInputStream {
         throw new IOException("Invalid DER encoding.");
       } else if (remaining > 4) {
         throw new IOException("Invalid DER encoding, the value is too big.");
+      }
+
+      if (inputStream.available() < remaining) {
+        throw new IOException("Invalid DER encoding, the length bytes are truncated.");
       }
 
       length = inputStream.read() & 0xFF; // 0b11111111 or 255

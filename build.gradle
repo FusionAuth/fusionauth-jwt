@@ -67,6 +67,10 @@ tasks.named("jar") {
 // In CI only, print TestNG progress (a percentage every 5%) from testng-markdown-formatter's reporter
 def ciProgress = System.getenv("CI") == "true"
 
+// The performance tests are a measurement and are skipped by default. Pass -Pperformance to run only the performance tests, and
+// select a single mode so the results are not repeated, e.g. `gradle test -Pperformance` or `gradle testFips -Pperformance`.
+def performance = providers.gradleProperty("performance").isPresent()
+
 // The tests run twice, like the Savant test target did: against the JCA providers (`test`) and against BC FIPS (`testFips`).
 def configureTests = { boolean fips ->
   return {
@@ -76,6 +80,16 @@ def configureTests = { boolean fips ->
       if (ciProgress) {
         listeners << "io.fusionauth.util.testng.reporters.JavaTestNGProgressReporter"
       }
+      if (performance) {
+        includeGroups "performance"
+      } else {
+        excludeGroups "performance"
+      }
+    }
+    if (performance) {
+      // Show the measurements, and measure again on every run rather than treating the task as up-to-date
+      testLogging.showStandardStreams = true
+      outputs.upToDateWhen { false }
     }
     systemProperty "test.fips", fips.toString()
     if (ciProgress) {

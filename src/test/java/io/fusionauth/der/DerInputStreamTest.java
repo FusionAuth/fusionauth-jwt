@@ -26,6 +26,7 @@ import java.util.Base64;
 import java.util.List;
 
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertThrows;
 import static org.testng.Assert.assertTrue;
 
 /**
@@ -58,6 +59,21 @@ public class DerInputStreamTest {
       assertEquals(value.getBitString().length(), 8 - i);
       assertEquals(value.getBitString(), "00000110".substring(0, 8 - i));
     }
+  }
+
+  @Test
+  public void truncated() {
+    // The value indicates 4 bytes follow, but only 2 are available
+    assertThrows(DerDecodingException.class, () -> new DerInputStream(new byte[]{0x04, 0x04, 0x01, 0x02}).readDerValue());
+
+    // The sequence indicates 4 bytes follow, but only 2 are available
+    assertThrows(DerDecodingException.class, () -> new DerInputStream(new byte[]{0x30, 0x04, 0x05, 0x00}).getSequence());
+
+    // The sequence is complete, but a nested value indicates 4 bytes follow when only 2 are available
+    assertThrows(DerDecodingException.class, () -> new DerInputStream(new byte[]{0x30, 0x04, 0x04, 0x04, 0x01, 0x02}).getSequence());
+
+    // The long form length indicates 2 length bytes follow, but only 1 is available
+    assertThrows(DerDecodingException.class, () -> new DerInputStream(new byte[]{0x04, (byte) 0x82, 0x01}).readDerValue());
   }
 
   @Test
