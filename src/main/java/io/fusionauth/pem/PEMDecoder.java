@@ -294,6 +294,7 @@ public class PEMDecoder {
     // ML-DSA private keys may be encoded using a seed which is not supported by all providers, decode these separately.
     if (type == KeyType.AKP) {
       requireStrictMLDSAEncoding(pkcs_8, algorithmIdentifierStream, "private");
+      requireMLDSAOneAsymmetricKey(sequence);
       return decode_ML_DSA_PKCS_8(bytes, algorithmOID, sequence[2]);
     }
 
@@ -511,6 +512,52 @@ public class PEMDecoder {
     }
 
     return new PEM(publicKey);
+  }
+
+  /**
+   * The ML-DSA private key is decoded without the provider's PKCS #8 validation, so validate the OneAsymmetricKey structure
+   * defined by RFC 5958. The version must be v1 or v2, and v2 is required when the public key is present.
+   * <pre>
+   * OneAsymmetricKey ::= SEQUENCE {
+   *   version                   Version,               -- v1 (0) or v2 (1)
+   *   privateKeyAlgorithm       PrivateKeyAlgorithmIdentifier,
+   *   privateKey                PrivateKey,
+   *   attributes            [0] Attributes OPTIONAL,
+   *   ...,
+   *   [[2: publicKey        [1] PublicKey OPTIONAL ]],
+   *   ...
+   * }
+   * </pre>
+   *
+   * @param sequence the values of the OneAsymmetricKey sequence
+   */
+  private void requireMLDSAOneAsymmetricKey(DerValue[] sequence) throws InvalidKeyException {
+    // The version is a DER encoded INTEGER, which is a single byte for both v1 and v2
+    byte[] version = sequence[0].toByteArray();
+    if (version.length != 1 || (version[0] != 0 && version[0] != 1)) {
+      throw new InvalidKeyException("Could not decode the ML-DSA private key. Expected the version to be v1 (0) or v2 (1).");
+    }
+
+    int index = 3;
+    if (index < sequence.length && sequence[index].tag.rawByte == (byte) 0xA0) {
+      // attributes
+      index++;
+    }
+
+    boolean hasPublicKey = false;
+    if (index < sequence.length && sequence[index].tag.rawByte == (byte) 0x81) {
+      // publicKey, this is ignored because the public key is derived from the seed
+      hasPublicKey = true;
+      index++;
+    }
+
+    if (index != sequence.length) {
+      throw new InvalidKeyException("Could not decode the ML-DSA private key. Unexpected values found in the DER encoded sequence after the private key.");
+    }
+
+    if (hasPublicKey && version[0] != 1) {
+      throw new InvalidKeyException("Could not decode the ML-DSA private key. Expected the version to be v2 (1) because the public key is present.");
+    }
   }
 
   /**

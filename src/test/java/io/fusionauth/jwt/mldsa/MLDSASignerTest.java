@@ -333,6 +333,41 @@ public class MLDSASignerTest extends BaseJWTTest {
     expectException(InvalidKeyTypeException.class, () -> MLDSAVerifier.newVerifier(new NonExtractablePublicKey(null)));
   }
 
+  @Test
+  public void pem_decode_version() throws Exception {
+    // The OneAsymmetricKey version of an ML-DSA private key must be v1 (0), or v2 (1) which is required when the public key is
+    // present. Any other version, a version that is not minimally encoded, or an unexpected value after the private key is
+    // rejected for both the seed and the expanded key formats.
+    byte[] oid = mlDSA44OID();
+    byte[] seed = Arrays.copyOfRange(der("ml_dsa_44_private_key_seed.pem"), 22, 54);
+    byte[] expandedKey = expandedKey("ml_dsa_44_private_key_expanded.pem");
+    byte[] publicKey = Arrays.copyOfRange(der("ml_dsa_44_public_key.pem"), 22, 22 + 1312);
+    DerValue publicKeyField = new DerValue(0x81, bitString(0, publicKey));
+    DerValue attributes = new DerValue(0xA0, new byte[]{0x30, 0x00});
+
+    for (DerValue privateKey : new DerValue[]{new DerValue(0x80, seed), new DerValue(Tag.OctetString, expandedKey)}) {
+      // Valid versions and optional values
+      assertNotNull(PEM.decode(pkcs8(new DerValue(BigInteger.ZERO), oid, privateKey)).privateKey);
+      assertNotNull(PEM.decode(pkcs8(new DerValue(BigInteger.ONE), oid, privateKey)).privateKey);
+      assertNotNull(PEM.decode(pkcs8(new DerValue(BigInteger.ONE), oid, privateKey, publicKeyField)).privateKey);
+      assertNotNull(PEM.decode(pkcs8(new DerValue(BigInteger.ZERO), oid, privateKey, attributes)).privateKey);
+      assertNotNull(PEM.decode(pkcs8(new DerValue(BigInteger.ONE), oid, privateKey, attributes, publicKeyField)).privateKey);
+
+      // Unsupported or malformed versions
+      expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(new DerValue(BigInteger.TWO), oid, privateKey)));
+      expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(new DerValue(BigInteger.valueOf(-1)), oid, privateKey)));
+      expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(new DerValue(Tag.Integer, new byte[]{0x00, 0x00}), oid, privateKey)));
+
+      // The public key requires v2
+      expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(new DerValue(BigInteger.ZERO), oid, privateKey, publicKeyField)));
+
+      // Values out of order, repeated, or not defined by RFC 5958
+      expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(new DerValue(BigInteger.ONE), oid, privateKey, publicKeyField, attributes)));
+      expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(new DerValue(BigInteger.ONE), oid, privateKey, publicKeyField, publicKeyField)));
+      expectException(PEMDecoderException.class, () -> PEM.decode(pkcs8(new DerValue(BigInteger.ZERO), oid, privateKey, new DerValue(0x82, new byte[]{0x00}))));
+    }
+  }
+
   private byte[] algorithmIdentifier(byte[] oid, byte[] parameters) throws Exception {
     DerOutputStream os = new DerOutputStream().writeValue(new DerValue(Tag.ObjectIdentifier, oid));
     byte[] encoded = os.toByteArray();
@@ -391,6 +426,19 @@ public class MLDSASignerTest extends BaseJWTTest {
             .writeValue(new DerValue(Tag.Sequence, algorithmIdentifier))
             .writeValue(new DerValue(Tag.OctetString, choice))))
         .toByteArray();
+    return PEM.PKCS_8_PRIVATE_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(der) + "\n" + PEM.PKCS_8_PRIVATE_KEY_SUFFIX;
+  }
+
+  private String pkcs8(DerValue version, byte[] oid, DerValue privateKey, DerValue... values) throws Exception {
+    DerOutputStream sequence = new DerOutputStream()
+        .writeValue(version)
+        .writeValue(new DerValue(Tag.Sequence, algorithmIdentifier(oid, null)))
+        .writeValue(new DerValue(Tag.OctetString, new DerOutputStream().writeValue(privateKey).toByteArray()));
+    for (DerValue value : values) {
+      sequence.writeValue(value);
+    }
+
+    byte[] der = new DerOutputStream().writeValue(new DerValue(Tag.Sequence, sequence)).toByteArray();
     return PEM.PKCS_8_PRIVATE_KEY_PREFIX + "\n" + Base64.getMimeEncoder().encodeToString(der) + "\n" + PEM.PKCS_8_PRIVATE_KEY_SUFFIX;
   }
 
