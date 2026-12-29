@@ -132,6 +132,8 @@ public class MLDSASignerTest extends BaseJWTTest {
 
   @Test(dataProvider = "parameterSets")
   public void verify_malformed_signature(String parameterSet, Algorithm algorithm) {
+    // A JWT whose signature has the wrong length, or cannot be parsed by the provider, fails as an invalid signature rather
+    // than an unexpected verifier error.
     String encodedJWT = JWT.getEncoder().encode(new JWT().setSubject("123"), MLDSASigner.newSigner(readFile("ml_dsa_" + parameterSet + "_private_key_seed.pem")));
     Verifier verifier = MLDSAVerifier.newVerifier(getPath("ml_dsa_" + parameterSet + "_public_key.pem"));
     String[] parts = encodedJWT.split("\\.");
@@ -246,6 +248,8 @@ public class MLDSASignerTest extends BaseJWTTest {
 
   @Test
   public void pem_decode_strict_encoding() throws Exception {
+    // ML-DSA keys are decoded strictly as defined by RFC 9881. AlgorithmIdentifier parameters, unused bits in the public key,
+    // data following the private key or the encoded key, and private key CHOICE tags that only match by tag number are rejected.
     byte[] oid = mlDSA44OID();
     byte[] seed = Arrays.copyOfRange(der("ml_dsa_44_private_key_seed.pem"), 22, 54);
     byte[] publicKey = Arrays.copyOfRange(der("ml_dsa_44_public_key.pem"), 22, 22 + 1312);
@@ -281,7 +285,8 @@ public class MLDSASignerTest extends BaseJWTTest {
 
   @Test
   public void pem_decode_v2_public_key_ignored() throws Exception {
-    // A version 2 OneAsymmetricKey may contain the public key. It is ignored, the public key is always derived from the seed.
+    // A version 2 OneAsymmetricKey containing a different public key decodes to the public key derived from the seed, the
+    // embedded public key is ignored.
     byte[] seed = Arrays.copyOfRange(der("ml_dsa_44_private_key_seed.pem"), 22, 54);
     byte[] otherPublicKey = Arrays.copyOfRange(Base64.getMimeDecoder().decode(JWTUtils.generate_ML_DSA_44_KeyPair().publicKey.replaceAll("-----[A-Z ]+-----", "").trim()), 22, 22 + 1312);
 
@@ -301,7 +306,7 @@ public class MLDSASignerTest extends BaseJWTTest {
 
   @Test
   public void verifier_unused_bits_public_key() throws Exception {
-    // A public key built by the JDK from a BIT STRING with unused bits is rejected by the verifier
+    // A verifier cannot be built from a public key whose BIT STRING has unused bits, even when the JDK accepted the encoding.
     byte[] publicKey = Arrays.copyOfRange(der("ml_dsa_44_public_key.pem"), 22, 22 + 1312);
     byte[] spki = Base64.getMimeDecoder().decode(spki(algorithmIdentifier(mlDSA44OID(), null), bitString(1, publicKey)).replaceAll("-----[A-Z ]+-----", "").trim());
     PublicKey key = KeyFactory.getInstance("ML-DSA").generatePublic(new X509EncodedKeySpec(spki));

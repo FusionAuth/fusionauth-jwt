@@ -58,6 +58,8 @@ public class MLDSARFCTest extends BaseJWTTest {
 
   @Test(dataProvider = "parameterSets")
   public void rfc9881_examples(String parameterSet, Algorithm algorithm) throws Exception {
+    // The RFC 9881 Appendix C example keys and certificates decode for each parameter set. The seed and both formats derive
+    // the example public key, and every private key format signs JWTs that the example public key and certificate verify.
     PublicKey publicKey = PEM.decode(getPath("ml_dsa_" + parameterSet + "_rfc9881_public_key.pem")).publicKey;
     assertNotNull(publicKey);
     assertEquals(KeyUtils.getMLDSAParameterSet(publicKey), algorithm.getName());
@@ -99,13 +101,16 @@ public class MLDSARFCTest extends BaseJWTTest {
 
   @Test
   public void rfc9881_inconsistent() {
-    // RFC 9881 Appendix C.4 - the seed and the expanded key of the both format are not consistent
+    // The RFC 9881 Appendix C.4 both format example, whose seed and expanded key are not consistent, is rejected.
     expectException(PEMDecoderException.class, () -> PEM.decode(getPath("ml_dsa_44_rfc9881_private_key_both_inconsistent.pem")));
   }
 
   @Test(dataProvider = "parameterSets")
   @SuppressWarnings("unchecked")
   public void rfc9964_examples(String parameterSet, Algorithm algorithm) throws Exception {
+    // The RFC 9964 Appendix A.1 example JWK parses with its thumbprint as the kid, its priv seed derives its pub, and the
+    // example JWS verifies. A key derived from the seed signs JWTs that the example key verifies, and builds the same JWK when
+    // the JDK encodes the private key with the seed.
     Map<String, Object> example = Mapper.deserialize(readFile("ml_dsa_" + parameterSet + "_rfc9964.json").getBytes(StandardCharsets.UTF_8), Map.class);
     JSONWebKey jwk = Mapper.deserialize(Mapper.serialize(example.get("jwk")), JSONWebKey.class);
     assertEquals(jwk.kty, KeyType.AKP);

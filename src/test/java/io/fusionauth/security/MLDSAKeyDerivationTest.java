@@ -53,6 +53,8 @@ public class MLDSAKeyDerivationTest {
 
   @Test
   public void conforming_provider() throws Exception {
+    // A provider that implements FIPS 204 key generation as specified derives the same key pair from the seed as the default
+    // provider.
     byte[] seed = HexFormat.of().parseHex("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
     for (String parameterSet : new String[]{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}) {
       KeyPair expected = KeyUtils.deriveMLDSAKeyPairFromSeed(seed, parameterSet);
@@ -63,7 +65,9 @@ public class MLDSAKeyDerivationTest {
 
   @Test(dataProvider = "misbehaving")
   public void misbehaving_provider(Behavior behavior, String message) {
-    // The key pair generator is checked using the known answers before it is used, so the failure occurs either way
+    // A provider that does not read the seed exactly once as its only randomness, or does not derive the expected key from it,
+    // is rejected rather than producing a key pair that does not belong to the seed. The known answer test runs before the
+    // provider is used, so each behavior fails there.
     IllegalStateException e = expectThrows(IllegalStateException.class,
         () -> KeyUtils.deriveMLDSAKeyPairFromSeed(new byte[32], "ML-DSA-44", new TestProvider(behavior)));
     assertTrue(e.getMessage().contains(message), e.getMessage());
@@ -71,7 +75,7 @@ public class MLDSAKeyDerivationTest {
 
   @Test
   public void rfc9964_zero_seed() throws Exception {
-    // The RFC 9964 Appendix A example keys are derived from the all-zero seed
+    // The all-zero seed derives the RFC 9964 Appendix A example public key for each parameter set.
     String[][] expected = {
         {"ML-DSA-44", "eb4e7302842153b0fa19e8620739ad258af4929c26dd89079a7ec7d4282208e1"},
         {"ML-DSA-65", "085ba380ff386dd52e42349c6eb88489d6058ea541a4e3fb0dce9a3fd1f7a911"},
@@ -86,6 +90,7 @@ public class MLDSAKeyDerivationTest {
 
   @Test
   public void seed_and_parameter_set() {
+    // A missing seed, a seed that is not 32 bytes, or an unknown parameter set is rejected before a key pair is generated.
     assertThrows(IllegalArgumentException.class, () -> KeyUtils.deriveMLDSAKeyPairFromSeed(null, "ML-DSA-44"));
     assertThrows(IllegalArgumentException.class, () -> KeyUtils.deriveMLDSAKeyPairFromSeed(new byte[31], "ML-DSA-44"));
     assertThrows(IllegalArgumentException.class, () -> KeyUtils.deriveMLDSAKeyPairFromSeed(new byte[33], "ML-DSA-44"));
